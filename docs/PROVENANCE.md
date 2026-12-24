@@ -7,5 +7,7 @@
 | Overtone · `90bd73acaf702efdcb0cfb328ea1ec0ef366a758` · `crates/formats/gltf/src` | `glb.rs`, `bin.rs`, `chunk.rs`, `read/{parsed,accessor,accessor_tests,positions,mod}.rs`. Removed game types and mesh dependencies. Added checked ranges, single-buffer validation, generic IDs, mesh selection by index and original-byte retention. |
 | Cadenza · `3f9077a8addaaeeaf630855bbb24689a9dbee41a` · `src/surface.rs` | Adapted position storage isolation, unchanged-data comparison and bounds calculation for strided records and multiple primitives. |
 | Cadenza · same revision | License, repository guides, contributor rules, CI workflow, dependency policy, Git settings, PR template and Rust toolchain adapted for this library. |
+| Overtone · `6de201d6ee075ac7bc2cdd781d9bd939e0115edc` | Adapted portable binary writer tests to the checked builder. |
+| Cadenza · `8020076ac35b3ab388f4c2e75f4af873ad877fd7` | Adapted generic storage checks and sparse position-target append from `src/geometry.rs` and `src/shape.rs`. Kept policy, source digests and publishing in the consumer. |
 
 Contributions use [GPL-3.0-or-later](../LICENSE). The tests construct their own geometry.

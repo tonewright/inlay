@@ -1,6 +1,6 @@
 # GLB editing contract
 
-**Status — partly built · 2026-12-24.** In-memory operations on little-endian hosts. Inlay checks the fields it uses. It does not validate the full glTF schema.
+**Status — built · 2026-12-24.** Byte-oriented operations on little-endian hosts. Inlay checks the fields it uses. It does not validate the full glTF schema.
 
 ## Container and accessors
 
@@ -9,8 +9,8 @@ agree. Extra chunks, URI buffers and other asset versions are rejected. `Parsed:
 and aligned pieces. Each view must fit in one piece. `document_mut` hands responsibility for document consistency to the caller.
 
 Read scalar, VEC2 through VEC4 and MAT4 data. Integer normalization follows glTF. Sparse indices must be unsigned,
-strictly increasing and within the accessor. A zero-backed accessor's count is limited to the binary byte length, with
-a minimum allowance of one. Bound input sizes in the caller. A decoded array can be larger than its encoded data.
+strictly increasing and within the accessor. Sparse logical counts may exceed the size of the BIN in bytes.
+Bound input sizes in the caller. See [validation](VALIDATION.md) and [allocation limits](PERFORMANCE.md).
 MAT2, MAT3, decompression and external resources are outside this version.
 
 ## Vertex identity
@@ -35,6 +35,7 @@ references. They assume a structurally valid document and cannot interpret priva
 | Parse and write, or apply identical positions | Exact original file bytes |
 | Change positions with unchanged extrema | Preserve original JSON and every unrelated binary byte |
 | Change extrema | Recompute affected bounds and serialize the JSON document. Key order, whitespace and numeric spelling can change. |
+| Append a position morph | Keep original binary prefix, existing accessor numbers, unrelated extras and target order. Serialize new bounds and default weight as JSON numbers widened from f32. |
 | Compare an edit | Compare parsed JSON excluding selected bounds, and binary bytes outside the selected XYZ lanes. Call `positions` to validate finite values. |
 
 Bounds are not a source digest. Verify the source separately. Normals, tangents, morph deltas and skin weights remain

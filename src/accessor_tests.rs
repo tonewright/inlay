@@ -57,7 +57,7 @@ fn integers_and_indices_read_each_component_type_packed_or_strided_and_a_sparse_
     let mut bytes = [0u32; 2];
     Accessor::of(&document, &bin, 5).unwrap().index_range(0..2, &mut bytes).unwrap();
     assert_eq!(bytes, [1, 5]);
-    assert_eq!(Accessor::of(&document, &bin, 6).unwrap().values(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(Accessor::of(&document, &bin, 6).unwrap().values().unwrap(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let mut pairs = [[0.0f32; 2]; 2];
     Accessor::of(&document, &bin, 7).unwrap().floats(1..3, &mut pairs).unwrap();
     assert_eq!(pairs, [[1.0, 2.0], [3.0, 4.0]]);

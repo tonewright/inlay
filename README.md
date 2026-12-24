@@ -1,9 +1,9 @@
 # Inlay
 
-**Status — partly built · 2026-12-24.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
+**Status — built · 2026-12-24.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
 
 Inlay changes vertex positions while preserving vertex order, custom data, skin weights and morph deltas.
-It accepts bytes and returns bytes. The caller chooses the mesh and owns file access.
+It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
 
 ## Lift a mesh by ten centimetres
 
@@ -13,17 +13,23 @@ The mesh uses metres in its local frame. Mesh indices start at zero. An edit aff
 use inlay::{Parsed, ReadError};
 
 fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
-    let model = Parsed::of(source)?;
+    let model = Parsed::validated(source)?;
     let mut points = model.positions(mesh)?;
     for point in &mut points {
         point[1] += 0.1;
     }
-    model.with_positions(mesh, &points)?.to_bytes()
+    model.positions_to_bytes(mesh, &points)
 }
 ```
 
 | Task | API |
 | --- | --- |
+| List names without loading binary data | `Metadata::read`, `Metadata::of` |
+| Check core storage and geometry | `Parsed::validated`, `Parsed::validate`, `Parsed::validate_storage` |
+| Read ordered scene facts | `nodes`, `mesh_names`, `instances`, `primitives`, `skin_joints`, `mesh_weights` |
+| Decode mesh data | `attribute_f32`, `triangle_indices`, `influence_set`, `inverse_bind_matrices` |
+| Read or append morphs | `target_names`, `morph_positions`, `Accessor::moved`, `append_position_morph` |
+| Stream to a writer | `Parsed::write_to`, `Parsed::write_positions` |
 | Inspect or assemble a binary model | `Parsed::of`, `Parsed::built`, `Bin`, `glb::write` |
 | Read packed, strided, normalized or sparse data | `Parsed::accessor`, `Parsed::attribute`, `Accessor::floats`, `Accessor::integers` |
 | Read a custom vertex identity stream | `Parsed::vertex_ids` with the caller's semantic name |
@@ -32,6 +38,10 @@ fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
 
 Unmodified files round-trip byte for byte. Edited files preserve unrelated binary data. Updating bounds can reserialize JSON.
 Read the [format contract](docs/FORMAT.md) before relying on file hashes or accepting untrusted input.
+
+See the [validation and migration guide](docs/VALIDATION.md), [performance notes](docs/PERFORMANCE.md)
+and [runnable triangle example](examples/triangle.rs). Inlay checks core binary geometry. Keep a full schema
+validator for materials, extensions and other glTF features outside that scope.
 
 ## Build and integrate
 

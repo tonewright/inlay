@@ -59,13 +59,27 @@ impl<'a> Parsed<'a> {
         super::accessor::whole(&self.document, self.bin(), view)
     }
 
+    pub(crate) fn json_text(&self) -> Result<Cow<'_, str>, ReadError> {
+        match self.original_json {
+            Some(original) => std::str::from_utf8(original).map(Cow::Borrowed).map_err(|e| ReadError::Malformed(e.to_string())),
+            None => Ok(Cow::Owned(self.document.to_string())),
+        }
+    }
+
+    /// Stream a GLB to a caller-owned writer without allocating an output file in memory.
+    /// If writing fails, discard the partial output. Unchanged files use their original bytes.
+    pub fn write_to(&self, out: &mut impl std::io::Write) -> Result<(), ReadError> {
+        let io=|e:std::io::Error|ReadError::Io(e.to_string());
+        if let Some(data)=self.original {return out.write_all(data).map_err(io);}
+        let json=self.json_text()?;
+        let bin=self.bin();
+        crate::glb::write(out,&json,bin.len(),bin.runs()).map_err(io)
+    }
+
     /// The `.glb` it reads as, in one buffer.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ReadError> {
         if let Some(original) = self.original { return Ok(original.to_vec()); }
-        let json = match self.original_json {
-            Some(original) => Cow::Borrowed(std::str::from_utf8(original).map_err(|e| ReadError::Malformed(e.to_string()))?),
-            None => Cow::Owned(self.document.to_string()),
-        };
+        let json = self.json_text()?;
         let bin = self.bin();
         let err = |e: std::io::Error| ReadError::Malformed(e.to_string());
         let mut out = Vec::with_capacity(crate::glb::length(json.len(), bin.len()).map_err(err)?);
@@ -86,6 +100,7 @@ impl<'a> Parsed<'a> {
         if ids.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
             return Err(ReadError::Malformed("vertex ID count differs from POSITION".into()));
         }
+        crate::budget(ids.count(), 4, crate::DEFAULT_DECODE_BYTES)?;
         if ids.component_type() == 5126 && matches!(ids.width(), 1 | 4) {
             let mut values = vec![[0.0]; ids.count()];
             ids.floats(0..ids.count(), &mut values)?;
@@ -105,16 +120,22 @@ fn word(data: &[u8], at: usize) -> Result<usize, ReadError> {
         .ok_or_else(|| ReadError::Malformed("truncated GLB header".into()))
 }
 
+pub(crate) fn header(data: &[u8]) -> Result<(usize, usize), ReadError> {
+    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || data.get(16..20) != Some(b"JSON") {
+        return Err(ReadError::Malformed("invalid GLB 2.0 header".into()));
+    }
+    let (total, len) = (word(data, 8)?, word(data, 12)?);
+    if total < 20 || !total.is_multiple_of(4) || !len.is_multiple_of(4) || len > total - 20 {
+        return Err(ReadError::Malformed("invalid JSON chunk length".into()));
+    }
+    Ok((total,len))
+}
+
 /// Return the padded JSON range of a complete GLB.
 pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
-    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || word(data, 8)? != data.len() {
-        return Err(ReadError::Malformed("invalid GLB 2.0 header or length".into()));
-    }
-    let len = word(data, 12)?;
-    if data.get(16..20) != Some(b"JSON") || len % 4 != 0 || len > data.len() - 20 {
-        return Err(ReadError::Malformed("invalid JSON chunk".into()));
-    }
-    Ok(20..20 + len)
+    let (total, len) = header(data)?;
+    if total != data.len() { return Err(ReadError::Malformed("invalid GLB length".into())); }
+    Ok(20..20+len)
 }
 
 /// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.

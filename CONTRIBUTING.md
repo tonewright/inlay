@@ -38,6 +38,16 @@ The [workflow](.github/workflows/check.yml) also runs this check on a schedule. 
 For a consumer-facing change, repeat the [interoperability checks](docs/ROUNDTRIP.md) when the host is available.
 Record revisions, differences in serialized output and any unverified behavior.
 
+## Extended verification
+
+1. Install the matching LLVM tools with `rustup component add llvm-tools-preview`.
+2. Run `python tools/coverage.py` with Python 3.10 or later. It checks at least 88% line coverage overall and 95% in `bin.rs` across unit and integration tests. See `target/coverage/summary.json`. Separate test files and doctests are excluded.
+3. Install the pinned validator with `npm ci --ignore-scripts --prefix .github/validator` using Node 22.
+4. Generate the example files with `cargo run --locked --example triangle -- target/validator`.
+5. Run `node .github/validator/check.cjs target/validator`. Expect three files with zero warnings and errors.
+6. Set `INLAY_CASES=10000` and run `cargo test --locked --release -p inlay --test generated` to exercise 10,000 layouts and 40,000 deterministic byte mutations. Reproduce failures using the reported seed.
+7. Follow [performance measurements](docs/PERFORMANCE.md) for changes to storage or decoding. CI records timings separately from correctness checks.
+
 ## Commits
 
 Use one commit for one complete change. Write a present-tense Conventional Commit subject of at most 72 characters.

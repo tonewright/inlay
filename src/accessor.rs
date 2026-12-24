@@ -36,7 +36,7 @@ struct Sparse<'a> {
     values: &'a [u8],
 }
 
-fn size_of(component: u64) -> Result<usize, ReadError> {
+pub(crate) fn size_of(component: u64) -> Result<usize, ReadError> {
     Ok(match component {
         BYTE | UNSIGNED_BYTE => 1,
         SHORT | UNSIGNED_SHORT => 2,
@@ -45,7 +45,7 @@ fn size_of(component: u64) -> Result<usize, ReadError> {
     })
 }
 
-fn width_of(kind: &str) -> Result<usize, ReadError> {
+pub(crate) fn width_of(kind: &str) -> Result<usize, ReadError> {
     Ok(match kind {
         "SCALAR" => 1,
         "VEC2" => 2,
@@ -75,7 +75,7 @@ fn bytes_of(count: usize, element: usize, room: usize, what: &str) -> Result<usi
     }
 }
 
-pub fn span(document: &Value, bin: usize, view: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize), ReadError> {
+pub(crate) fn span(document: &Value, bin: usize, view: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize), ReadError> {
     let v = document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?;
     if byte_field(v, "buffer")? != 0 {
         return Err(ReadError::Unsupported("a buffer other than the binary chunk".into()));
@@ -105,7 +105,7 @@ fn held(bin: Chunk<'_>, view: usize, at: Range<usize>) -> Result<&[u8], ReadErro
     bin.at(at).ok_or_else(|| ReadError::Malformed(format!("buffer view {view} lies across two pieces of its data")))
 }
 
-pub fn laid(document: &Value, bin: usize, view: usize, offset: usize, count: usize, element: usize) -> Result<(Range<usize>, usize), ReadError> {
+pub(crate) fn laid(document: &Value, bin: usize, view: usize, offset: usize, count: usize, element: usize) -> Result<(Range<usize>, usize), ReadError> {
     let (_, declared) = span(document, bin, view, 0, 0)?;
     let stride = if declared == 0 { element } else { declared };
     if stride < element {
@@ -119,7 +119,7 @@ pub fn laid(document: &Value, bin: usize, view: usize, offset: usize, count: usi
     Ok((span(document, bin, view, offset, length)?.0, stride))
 }
 
-pub fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result<&'a [u8], ReadError> {
+pub(crate) fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result<&'a [u8], ReadError> {
     let length = number(&document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?["byteLength"], "byteLength")?;
     Ok(view_bytes(document, bin, view, 0, length)?.0)
 }
@@ -130,6 +130,9 @@ impl<'a> Accessor<'a> {
         let bin = bin.into();
         let a = document["accessors"].get(at).ok_or_else(|| ReadError::Malformed(format!("accessor {at}")))?;
         let count = number(&a["count"], "count")?;
+        if count == 0 || count > u32::MAX as usize {
+            return Err(crate::invalid(format!("/accessors/{at}/count"), "expected a positive u32 count"));
+        }
         let width = width_of(a["type"].as_str().unwrap_or(""))?;
         let component = a["componentType"].as_u64().unwrap_or(0);
         let element = size_of(component)? * width;
@@ -147,9 +150,8 @@ impl<'a> Accessor<'a> {
                 (held(bin, view, at)?, stride)
             }
             None => {
-                // Sparse morphs can cover considerably more vertices than their encoded bytes.
-                if count > bin.len().max(1) {
-                    return Err(ReadError::Malformed("unbacked count exceeds the binary size limit".into()));
+                if a.get("byteOffset").is_some() {
+                    return Err(ReadError::Malformed("byteOffset requires a bufferView".into()));
                 }
                 (&[][..], element)
             }
@@ -157,10 +159,9 @@ impl<'a> Accessor<'a> {
         let sparse = match a.get("sparse") {
             Some(s) => {
                 let sparse = number(&s["count"], "sparse count")?;
-                if sparse > count {
-                    return Err(ReadError::Malformed(format!("sparse count {sparse} is more than the accessor's {count}")));
+                if sparse == 0 || sparse > count {
+                    return Err(ReadError::Malformed(format!("sparse count {sparse} is invalid for accessor count {count}")));
                 }
-                let count = sparse;
                 let index_component = s["indices"]["componentType"].as_u64().unwrap_or(0);
                 if !matches!(index_component, UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT) {
                     return Err(ReadError::Malformed("invalid sparse index type".into()));
@@ -170,7 +171,7 @@ impl<'a> Accessor<'a> {
                     bin,
                     number(&s["indices"]["bufferView"], "sparse indices")?,
                     byte_field(&s["indices"], "byteOffset")?,
-                    bytes_of(count, size_of(index_component)?, bin.len(), "sparse indices")?,
+                    bytes_of(sparse, size_of(index_component)?, bin.len(), "sparse indices")?,
                 )?
                 .0;
                 let values = view_bytes(
@@ -178,18 +179,18 @@ impl<'a> Accessor<'a> {
                     bin,
                     number(&s["values"]["bufferView"], "sparse values")?,
                     byte_field(&s["values"], "byteOffset")?,
-                    bytes_of(count, element, bin.len(), "sparse values")?,
+                    bytes_of(sparse, element, bin.len(), "sparse values")?,
                 )?
                 .0;
                 let mut previous = None;
                 for raw in indices.chunks_exact(size_of(index_component)?) {
                     let i = Self::integer_at(raw, index_component, 0) as usize;
-                    if i >= number(&a["count"], "count")? || previous.is_some_and(|p| i <= p) {
+                    if i >= count || previous.is_some_and(|p| i <= p) {
                         return Err(ReadError::Malformed("sparse indices must increase within the accessor".into()));
                     }
                     previous = Some(i);
                 }
-                Some(Sparse { count, indices, index_component, values })
+                Some(Sparse { count: sparse, indices, index_component, values })
             }
             None => None,
         };
@@ -259,16 +260,18 @@ impl<'a> Accessor<'a> {
         let Some(sparse) = &self.sparse else { return };
         let element = self.width * size_of(self.component).unwrap_or(4);
         let isize = size_of(sparse.index_component).unwrap_or(4);
-        for k in 0..sparse.count {
-            let at = &sparse.indices[k * isize..];
-            let index = match sparse.index_component {
-                UNSIGNED_BYTE => at[0] as usize,
-                UNSIGNED_SHORT => u16::from_le_bytes([at[0], at[1]]) as usize,
-                _ => u32::from_le_bytes([at[0], at[1], at[2], at[3]]) as usize,
-            };
-            if range.contains(&index) {
-                put(index - range.start, &sparse.values[k * element..]);
+        let id = |k: usize| Self::integer_at(&sparse.indices[k * isize..], sparse.index_component, 0) as usize;
+        let (mut lo, mut hi) = (0, sparse.count);
+        if range.start != 0 {
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if id(mid) < range.start { lo = mid + 1; } else { hi = mid; }
             }
+        }
+        for k in lo..sparse.count {
+            let index = id(k);
+            if index >= range.end { break; }
+            put(index - range.start, &sparse.values[k * element..]);
         }
     }
 
@@ -319,6 +322,26 @@ impl<'a> Accessor<'a> {
         Ok(())
     }
 
+    /// Number of bytes between records. Implicit zero data uses its packed element width.
+    pub fn stride(&self) -> usize { self.stride }
+
+    /// Whether a sparse overlay contributes values.
+    pub fn is_sparse(&self) -> bool { self.sparse.is_some() }
+
+    /// Whether the accessor has a physical base view.
+    pub fn has_base(&self) -> bool { !self.bytes.is_empty() }
+
+    /// Check all stored floating-point components, including sparse data, without expanding zeros.
+    pub fn check_finite(&self) -> Result<(), ReadError> {
+        if self.component != FLOAT { return Ok(()); }
+        let finite = |raw: &[u8]| raw.as_chunks::<4>().0.iter().all(|v| f32::from_le_bytes(*v).is_finite());
+        if self.bytes.chunks(self.stride).any(|r| !finite(&r[..self.width * 4]))
+            || self.sparse.as_ref().is_some_and(|s| !finite(s.values)) {
+            return Err(ReadError::Malformed("nonfinite accessor value".into()));
+        }
+        Ok(())
+    }
+
     /// Numeric glTF component code.
     pub fn component_type(&self) -> u64 { self.component }
 
@@ -336,19 +359,25 @@ impl<'a> Accessor<'a> {
     }
 
     /// Every element's components as floats, in order, a sparse accessor's moved elements laid over its base.
-    pub fn values(&self) -> Vec<f32> {
+    pub fn values(&self) -> Result<Vec<f32>, ReadError> {
+        self.values_with_limit(crate::DEFAULT_DECODE_BYTES)
+    }
+
+    /// Expand into a contiguous array only when it fits in the given byte budget.
+    pub fn values_with_limit(&self, bytes: usize) -> Result<Vec<f32>, ReadError> {
+        crate::budget(self.count, self.width * 4, bytes)?;
         fn all<const W: usize>(a: &Accessor<'_>) -> Vec<f32> {
             let mut out = vec![[0.0f32; W]; a.count];
             a.floats(0..a.count, &mut out).expect("exact accessor length");
             out.into_flattened()
         }
-        match self.width {
+        Ok(match self.width {
             1 => all::<1>(self),
             2 => all::<2>(self),
             3 => all::<3>(self),
             4 => all::<4>(self),
             _ => all::<16>(self),
-        }
+        })
     }
 
     /// Whether its components are unsigned integers.

@@ -7,31 +7,34 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+/// A borrowed or owned run of little-endian binary data.
 pub enum Piece<'a> {
+    /// Native words with four-byte alignment.
     Words(Cow<'a, [u32]>),
+    /// Raw bytes with implicit trailing padding.
     Bytes(Cow<'a, [u8]>),
 }
 
 const PAD: [u8; 3] = [0; 3];
 
 impl Piece<'_> {
-    pub fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             Piece::Words(words) => bytemuck::cast_slice(words),
             Piece::Bytes(bytes) => bytes,
         }
     }
 
-    pub fn length(&self) -> usize {
+    pub(crate) fn length(&self) -> usize {
         self.bytes().len().next_multiple_of(4)
     }
 
-    pub fn padded(&self) -> [&[u8]; 2] {
+    pub(crate) fn padded(&self) -> [&[u8]; 2] {
         let bytes = self.bytes();
         [bytes, &PAD[..self.length() - bytes.len()]]
     }
 
-    pub fn lent(&self) -> Piece<'_> {
+    pub(crate) fn lent(&self) -> Piece<'_> {
         match self {
             Piece::Words(words) => Piece::Words(Cow::Borrowed(words)),
             Piece::Bytes(bytes) => Piece::Bytes(Cow::Borrowed(bytes)),
@@ -39,13 +42,13 @@ impl Piece<'_> {
     }
 }
 
-pub enum Held<'a> {
+pub(crate) enum Held<'a> {
     Whole(Cow<'a, [u8]>),
     Pieces { starts: Vec<usize>, pieces: Vec<Piece<'a>>, length: usize },
 }
 
 impl<'a> Held<'a> {
-    pub fn pieces(pieces: Vec<Piece<'a>>) -> Held<'a> {
+    pub(crate) fn pieces(pieces: Vec<Piece<'a>>) -> Held<'a> {
         let mut length = 0;
         let started = |piece: &Piece| {
             let start = length;
@@ -56,14 +59,28 @@ impl<'a> Held<'a> {
         Held::Pieces { starts, pieces, length }
     }
 
-    pub fn chunk(&self) -> Chunk<'_> {
+    pub(crate) fn chunk(&self) -> Chunk<'_> {
         Chunk(match self {
             Held::Whole(bytes) => Of::Whole(bytes),
             Held::Pieces { starts, pieces, length } => Of::Pieces { starts, pieces, length: *length },
         })
     }
 
-    pub fn to_mut(&mut self) -> &mut Vec<u8> {
+    pub(crate) fn append(&mut self, tail: Vec<Piece<'a>>) {
+        if let Held::Whole(bytes) = self {
+            let first = Piece::Bytes(std::mem::take(bytes));
+            *self = Self::pieces(vec![first]);
+        }
+        if let Held::Pieces { starts, pieces, length } = self {
+            for piece in tail {
+                starts.push(*length);
+                *length += piece.length();
+                pieces.push(piece);
+            }
+        }
+    }
+
+    pub(crate) fn to_mut(&mut self) -> &mut Vec<u8> {
         if let Held::Pieces { .. } = self {
             *self = Held::Whole(Cow::Owned(self.chunk().whole().into_owned()));
         }

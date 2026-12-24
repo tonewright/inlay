@@ -4,6 +4,8 @@
 
 - [Boundaries](docs/BOUNDARIES.md) assigns format, authoring and runtime responsibilities and outlines consumer adoption.
 - [Format](docs/FORMAT.md) defines supported inputs, vertex identity, alias rejection and byte preservation.
+- [Validation](docs/VALIDATION.md) describes the reader levels, editing workflow and upgrade from 0.1.
+- [Performance](docs/PERFORMANCE.md) explains allocations, benchmark methodology and measured results.
 - [Dependencies](docs/DEPENDENCIES.md) records dependency choices and verification.
 - [Provenance](docs/PROVENANCE.md) identifies source revisions, adapted files and licenses.
 - [Round trip](docs/ROUNDTRIP.md) records synthetic comparisons with both consumers.

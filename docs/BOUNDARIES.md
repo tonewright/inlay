@@ -1,6 +1,6 @@
 # Project boundaries
 
-**Status — built · 2026-12-24.** Inlay owns portable GLB storage. This document proposes how consumers can adopt it independently.
+**Status — built · 2026-12-24.** Inlay owns portable GLB storage. Consumers can adopt it independently.
 
 | Operation | Owner |
 | --- | --- |
@@ -8,6 +8,9 @@
 | Construct views, accessors, skin streams and morphs | Inlay · `bin` |
 | Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
 | Check shared storage, apply positions and compare edits | Inlay · `positions` |
+| Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry` |
+| Inspect names, append sparse position morphs and stream edits | Inlay · `metadata`, `morph`, `parsed`, `positions` |
+| Weight-sum tolerance, allowed influence count and mesh layout | Each consumer |
 | Fit identity, exact source digest, permitted meshes, correction stacks, portable shapes and replay math | Cadenza and its separate `mesh-edit` crate |
 | Scene naming, game attribute meanings, vertex mapping, coordinate conversion, Blender and native export | Overtone |
 | Opening files, permissions, staging, publishing and rollback | Each caller |
@@ -29,5 +32,5 @@ fixture tests ship independently of authoring and runtime features.
 
 ## What ships
 
-The Cargo package contains source, synthetic tests, Cargo metadata, the README, license and provenance. Local fixtures,
+The Cargo package contains source, examples, synthetic tests, benchmarks, Cargo metadata, the README, license and subject documentation. Local fixtures,
 captures, host adapters and credentials stay outside the package. Registry publishing is disabled.

@@ -20,3 +20,12 @@
 | 16-byte vertex stride with four extra bytes | Inlay and Overtone preserved the extra bytes. Cadenza required packed positions. |
 
 No native game export, real garment, Blender run, timing result or production dependency switch is claimed.
+
+## 0.2 follow-up
+
+The same six synthetic cases reproduced the results above. An isolated Cadenza 8020076 adapter also passed
+the 31 host and mesh-edit tests, the reference manifest, 381-move replay, and the 257-state control grid.
+The corrected model, 13,478-offset controls and standalone output retained their expected hashes.
+The adapter used shared storage validation for capture and full geometry validation for reference inspection.
+Schema checks, fit identity, authored weight tolerance, topology digests and file publication stayed with the host.
+See [performance](PERFORMANCE.md) for memory measurements.

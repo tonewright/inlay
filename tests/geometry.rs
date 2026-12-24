@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//! Synthetic geometry, byte preservation and malformed input.
+
 use inlay::{Bin, Parsed, bin::{ARRAY_BUFFER, FLOAT, UNSIGNED_INT}, glb};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -13,7 +15,7 @@ fn make() -> Parsed<'static> {
             out.copy_from_slice(&[0.,0.,0.,9., 1.,0.,0.,8., 0.,1.,0.,7.]));
         bin.views[v]["byteStride"] = json!(16);
         let pos = bin.accessor(v, FLOAT, "VEC3", 3);
-        bin.bound(pos, &[0.;3], &[1.,1.,0.]);
+        bin.bound(pos, &[0.;3], &[1.,1.,0.]).unwrap();
         let attr = bin.accessor(v, FLOAT, "SCALAR", 3);
         bin.accessors[attr]["byteOffset"] = json!(12);
         let id = if piece == 0 {
@@ -22,8 +24,8 @@ fn make() -> Parsed<'static> {
             let at = bin.view_u32(3, Some(ARRAY_BUFFER), |out| out.copy_from_slice(&[33, 2, 1]));
             bin.accessor(at, UNSIGNED_INT, "SCALAR", 3)
         };
-        let idx = bin.indices(3, &[0,1,2]);
-        let morph = bin.morph(3, &[(1, [0.1, 0.2, 0.3])]);
+        let idx = bin.indices(3, &[0,1,2]).unwrap();
+        let morph = bin.morph(3, &[(1, [0.1, 0.2, 0.3])]).unwrap();
         primitives.push(json!({"attributes":{"POSITION":pos, "_ID":id,"_SAMPLE":attr},
             "indices":idx,"targets":[{"POSITION":morph}]}));
     }
@@ -59,10 +61,10 @@ fn edits_preserve_custom_lanes_identity_morphs_and_the_other_primitive() {
     assert_eq!(&result.bin().whole()[4..], &before[4..]);
     assert_eq!(result.vertex_ids(0,0,"_ID").unwrap(),[42,4,42]);
     assert_eq!(result.vertex_ids(0,1,"_ID").unwrap(),[33,2,1]);
-    assert_eq!(result.attribute(0,0,"_SAMPLE").unwrap().values(),[9.,8.,7.]);
+    assert_eq!(result.attribute(0,0,"_SAMPLE").unwrap().values().unwrap(),[9.,8.,7.]);
     assert_eq!(result.document()["meshes"][0]["extras"]["team"]["tag"],"kept");
     assert_eq!(result.document()["accessors"][0]["min"][0],-0.5);
-    assert_eq!(result.accessor(4).unwrap().values(),[0.,0.,0.,0.1,0.2,0.3,0.,0.,0.]);
+    assert_eq!(result.accessor(4).unwrap().values().unwrap(),[0.,0.,0.,0.1,0.2,0.3,0.,0.,0.]);
 }
 
 #[test]
@@ -158,4 +160,56 @@ fn capture_distinguishes_an_edit_from_a_changed_custom_lane() {
     let mut altered = make();
     altered.document_mut()["meshes"][0]["name"] = json!("Renamed");
     assert!(source.check_position_changes(&altered,0).is_err());
+}
+
+#[test]
+fn interleaved_primitives_stream_in_byte_order_and_preserve_signed_zero() {
+    let mut b = Bin::default();
+    let v = b.view_f32(18, Some(ARRAY_BUFFER), |out| {
+        for (i, n) in out.iter_mut().enumerate() { *n = i as f32; }
+    });
+    b.views[v]["byteStride"] = json!(24);
+    b.accessor(v, FLOAT, "VEC3", 3);
+    b.accessor(v, FLOAT, "VEC3", 3);
+    b.accessors[1]["byteOffset"] = json!(12);
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
+        "accessors":b.accessors,"bufferViews":b.views,
+        "meshes":[{"primitives":[{"attributes":{"POSITION":1}},{"attributes":{"POSITION":0}}]}]});
+    let source = Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap();
+    let parse = || Parsed::of(&source).unwrap();
+    let mut points = parse().positions(0).unwrap();
+    assert_eq!(parse().positions_to_bytes(0, &points).unwrap(), source);
+    parse().check_position_changes(&parse(), 0).unwrap();
+    points[3][0] = -0.0;
+    let signed = parse().positions_to_bytes(0, &points).unwrap();
+    assert_ne!(source, signed);
+    assert!(Parsed::of(&signed).unwrap().positions(0).unwrap()[3][0].is_sign_negative());
+    points[1][1] = -2.;
+    points[5][2] = 3.;
+    let edit = parse().with_positions(0, &points).unwrap();
+    let mut output = Vec::new();
+    parse().write_positions(0, &points, &mut output).unwrap();
+    parse().check_position_changes(&edit, 0).unwrap();
+    assert_eq!(output, edit.to_bytes().unwrap());
+    assert_eq!(output, parse().positions_to_bytes(0, &points).unwrap());
+    assert_eq!(Parsed::of(&output).unwrap().positions(0).unwrap(), points);
+}
+
+#[test]
+fn validation_precedes_output_and_sink_errors_propagate() {
+    let mut points = make().positions(0).unwrap();
+    let mut dest = vec![];
+    points[0][0] = 0.1;
+    points[5][2] = f32::NAN;
+    assert!(make().write_positions(0, &points, &mut dest).is_err());
+    assert!(dest.is_empty());
+    points[5][2] = -8.;
+    let mut short = [0; 9];
+    assert!(matches!(make().write_positions(0, &points, &mut &mut short[..]), Err(inlay::ReadError::Io(_))));
+    assert!(matches!(make().write_to(&mut &mut short[..]), Err(inlay::ReadError::Io(_))));
+    make().write_to(&mut dest).unwrap();
+    assert_eq!(dest, make().to_bytes().unwrap());
+    let mut same = Vec::new();
+    Parsed::of(&dest).unwrap().write_to(&mut same).unwrap();
+    assert_eq!(same, dest);
 }

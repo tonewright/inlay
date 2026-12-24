@@ -1,0 +1,59 @@
+# Validating and editing a GLB
+
+**Status — built · 2026-12-24.** Use this guide to choose a reader, check geometry once and preserve the bytes outside your edit. See the [format contract](FORMAT.md) for accepted layouts.
+
+## Choose a reader
+
+| Goal | API | Work performed |
+| --- | --- | --- |
+| List meshes and nodes | `Metadata::read(reader, json_limit)` | Reads 20 header bytes and exactly the padded JSON block. Skips unrelated JSON fields and leaves the BIN header unread. The limit is in bytes. |
+| Inspect a complete byte slice | `Metadata::of` | Checks the header and total length. Returns owned names, node references and primitive counts. |
+| Retain unknown JSON and original bytes | `Parsed::of` | Checks framing, version and embedded buffer length. Borrows the file and builds an editable JSON tree. |
+| Pass storage to a separate schema reader | `Parsed::of` then `validate_storage` | Also checks all views, accessors, sparse IDs and payloads, finite stored floats and primitive attribute references. |
+| Consume supported geometry | `Parsed::validated` | Runs storage checks and checks mesh, scene, skin and animation references described below. Returns the same borrowed `Parsed`. |
+| Check a modified document | `Parsed::validate` | Repeats geometry checks on the current document and binary pieces. |
+
+1. Limit file sizes before loading a file. Choose one entry point above. The metadata projection skips most fields and cannot certify a complete file.
+2. Use `mesh_names` and `nodes` to distinguish meshes from instances. `mesh_index` requires a unique name. `instances` yields all nodes referencing a mesh. Choose your own policy for duplicate names, instances and transforms.
+3. Read `primitives` in document order. `triangle_indices` returns stored winding order. `attribute_f32::<3>` reads normals or local XYZ, and `attribute_f32::<2>` reads UVs. Coordinates, repeated vertices and float32 signs stay intact.
+4. Read `skin_joints` in palette order. `inverse_bind_matrices` returns column-major matrices or `None` for implicit identities. `influence_set` returns four u16 joint indices and four f32 weights per vertex. Integer weights are scaled. Apply your own limit on sets and tolerance on sums.
+5. Call `check_position_edit` before starting expensive authoring work. The write methods also check storage isolation, vertex count and finite values before output. Apply the result to all instances or refuse the edit according to your policy.
+
+## Validation scope
+
+Geometry checks cover primitive modes and element counts, attribute formats and lengths, index type and range,
+matching morph counts, palette references, inverse binds, parent cycles, multiple parents, scene roots, finite local
+transforms, mesh and node weights, and animation sampler, accessor and node links. Geometry with missing
+POSITION bounds fails. Supplied bounds must have ordered finite components of the right width. Their numeric
+extrema are not compared to every source vertex. Compute `inlay::bounds` for each primitive when needed.
+
+Validation does not certify materials, camera and texture graphs, animation semantics, extension behavior, quaternion
+normalization, geometric quality or application policy. Keep a schema validator where those matter. A validated file
+can still be unsuitable for editing. A file with shared position storage is one example.
+
+| Error | Caller action |
+| --- | --- |
+| `Invalid { path, reason }` | Display the affected field or index and the failed constraint. |
+| `Malformed` | Inspect framing and required fields. |
+| `Unsupported` | Choose another representation or keep the source read-only. |
+| `Limit` | Use a smaller range or an explicit output budget where available. |
+| `Io` | Report the failed read or write and discard partial output. |
+
+## Add a position morph
+
+1. Select one single-primitive mesh with float32 XYZ positions. Existing targets must have matching names. Keep animation tracks, node weight overrides and extended geometry out of this operation.
+2. Supply one finite local XYZ displacement per vertex, a fresh name and a finite signed default weight to `append_position_morph`. For compatible input, all-zero data returns zero without changing the model.
+3. Check the returned nonzero count. Existing targets retain their order. Missing previous defaults become zeros. The new bounds include implicit zeros where applicable. Existing BIN bytes remain a borrowed prefix on a parsed file.
+4. Call `validate` and `write_to`. Publish only after all writes and the final flush succeed. For multiple edits, stage a separate document and discard it if a later operation fails.
+
+Use `target_names` and `morph_positions` to read the result. For sparse data without a base, `Accessor::moved`
+visits stored entries, which may themselves be zero. For mixed or dense data use `floats` with a reusable slice.
+The [runnable example](../examples/triangle.rs) builds a skinned model and writes all three stages.
+
+## Upgrading from 0.1
+
+The five position methods keep their signatures. `Accessor::values`, `Bin::indices`, `Bin::influences`,
+`Bin::bound`, `Bin::morph`, `bin::number` and `bin::numbers` now return `Result`. `Bin::inverse_binds`
+takes a slice of matrices and returns `Result`. Match the new error variants. Use `Parsed::view`,
+`Parsed::accessor` and `Parsed::bin` in place of low-level span and storage internals. Low-level builder fills
+still trust your component counts and data. Validate the assembled model before publishing it.

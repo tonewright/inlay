@@ -36,6 +36,30 @@ jobs:
       - run: cargo build --locked -p inlay --release
       - run: cargo package --locked --list
 
+  verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup component add llvm-tools-preview
+      - run: python3 tools/coverage.py
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --prefix .github/validator
+      - run: cargo run --locked --example triangle -- target/validator
+      - run: node .github/validator/check.cjs target/validator
+      - name: Extended layout and mutation checks
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          INLAY_CASES: 10000
+        run: cargo test --locked --release -p inlay --test generated
+      - name: Record synthetic benchmark medians
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: cargo bench --locked --bench geometry
+
   dependencies:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

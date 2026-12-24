@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Write three validated GLBs to a caller-supplied scratch folder.
+use std::{borrow::Cow, error::Error, fs, path::PathBuf};
+use inlay::{Bin, Parsed, bin::JointWidth};
+use serde_json::{json, Map};
+
+/// Assemble a skinned triangle from local coordinates, using column-major inverse binds.
+pub fn triangle() -> Parsed<'static> {
+    let mut b = Bin::default();
+    let mut attrs = Map::new();
+    let pos = b.floats("VEC3", 3, 3, |out| out.copy_from_slice(&[0., 0., 0., 1., 0., 0., 0., 1., 0.]));
+    b.bound(pos, &[0.; 3], &[1., 1., 0.]).unwrap();
+    attrs.insert("POSITION".into(), json!(pos));
+    b.influences(&mut attrs, &[0; 12], &[1., 0., 0., 0.].repeat(3), 4, JointWidth::Narrowest).unwrap();
+    let corners = b.indices(3, &[0, 1, 2]).unwrap();
+    let bind = b.inverse_binds(&[[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]]).unwrap();
+    let doc = json!({"asset": {"version":"2.0"}, "buffers": [{"byteLength": b.byte_length() }],
+        "bufferViews": b.views, "accessors": b.accessors, "scene": 0, "scenes": [{"nodes": [0, 1] }],
+        "nodes": [{"mesh": 0, "skin": 0, "name":"Panel"}, {"name":"Root"}],
+        "skins": [{"joints": [1], "inverseBindMatrices": bind }],
+        "meshes": [{"name":"Panel", "primitives": [{"attributes": attrs, "indices": corners }] }] });
+    Parsed::built(Cow::Owned(doc), b.into_pieces())
+}
+
+#[allow(dead_code)]
+fn main() -> Result<(), Box<dyn Error>> {
+    let dir = PathBuf::from(std::env::args_os().nth(1).ok_or("supply an output directory")?);
+    fs::create_dir_all(&dir)?;
+    let source = triangle().to_bytes()?;
+    let mut edited = Parsed::validated(&source)?;
+    edited.append_position_morph(0, "Lift", 0.5, &[[0.; 3], [0.; 3], [0., 0., 0.25]])?;
+    edited.validate()?;
+    fs::write(dir.join("morph.glb"), edited.to_bytes()?)?;
+    let mut points = edited.positions(0)?;
+    points[1][0] = 2.;
+    let out = edited.positions_to_bytes(0, &points)?;
+    Parsed::validated(&out)?;
+    fs::write(dir.join("edited.glb"), out)?;
+    fs::write(dir.join("source.glb"), source)?;
+    Ok(())
+}

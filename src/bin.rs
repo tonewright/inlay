@@ -11,27 +11,34 @@ use std::borrow::Cow;
 
 use serde_json::{json, Map, Value};
 
+use crate::{ReadError, invalid};
 use crate::chunk::{Chunk, Piece};
 
+/// Unsigned 8-bit components.
 pub const UNSIGNED_BYTE: u32 = 5121;
+/// Unsigned 16-bit components.
 pub const UNSIGNED_SHORT: u32 = 5123;
+/// Unsigned 32-bit components.
 pub const UNSIGNED_INT: u32 = 5125;
+/// IEEE 754 single-precision components.
 pub const FLOAT: u32 = 5126;
 
+/// Vertex attribute buffer target.
 pub const ARRAY_BUFFER: u32 = 34962;
+/// Index buffer target.
 pub const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
 /// An f32 as the shortest decimal that reads back as the same f32, rather than widened to f64.
-pub fn number(v: f32) -> Value {
-    if !v.is_finite() {
-        return json!(0.0);
-    }
-    format!("{v}").parse::<f64>().map_or(json!(0.0), |d| json!(d))
+/// Reject nonfinite input instead of replacing it with a different value.
+pub fn number(v: f32) -> Result<Value, ReadError> {
+    if !v.is_finite() { return Err(invalid("/number", "nonfinite JSON value")); }
+    let decimal = v.to_string().parse::<f64>().map_err(|e| invalid("/number", e.to_string()))?;
+    Ok(json!(decimal))
 }
 
-/// Several [`number`]s.
-pub fn numbers(values: &[f32]) -> Value {
-    Value::Array(values.iter().map(|&v| number(v)).collect())
+/// Convert finite components with the same spelling as [number].
+pub fn numbers(values: &[f32]) -> Result<Value, ReadError> {
+    values.iter().copied().map(number).collect::<Result<Vec<_>, _>>().map(Value::Array)
 }
 
 /// How wide a skin's joints are written.
@@ -49,7 +56,9 @@ pub struct Bin<'a> {
     words: Vec<u32>,
     done: Vec<Piece<'a>>,
     before: usize,
+    /// Buffer view records in output order.
     pub views: Vec<Value>,
+    /// Accessor records in output order.
     pub accessors: Vec<Value>,
 }
 
@@ -173,23 +182,33 @@ impl<'a> Bin<'a> {
     }
 
     /// A primitive's triangle corners, in shorts where its `vertices` all fit one and in words otherwise.
-    pub fn indices(&mut self, vertices: usize, corners: &[u32]) -> usize {
+    pub fn indices(&mut self, vertices: usize, corners: &[u32]) -> Result<usize, ReadError> {
+        if corners.is_empty() || !corners.len().is_multiple_of(3) || vertices > u32::MAX as usize
+            || corners.iter().any(|&i| i as usize >= vertices) {
+            return Err(invalid("/indices", "expected complete triangles with in-range vertex indices"));
+        }
         if vertices <= u16::MAX as usize {
             let view = self.view_u16(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.iter_mut().zip(corners).for_each(|(o, &i)| *o = i as u16));
-            self.accessor(view, UNSIGNED_SHORT, "SCALAR", corners.len())
+            Ok(self.accessor(view, UNSIGNED_SHORT, "SCALAR", corners.len()))
         } else {
             let view = self.view_u32(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.copy_from_slice(corners));
-            self.accessor(view, UNSIGNED_INT, "SCALAR", corners.len())
+            Ok(self.accessor(view, UNSIGNED_INT, "SCALAR", corners.len()))
         }
     }
 
     /// `JOINTS_n` and `WEIGHTS_n` into `attributes`, from each vertex's `width` joints and as many weights, `width` a
     /// multiple of four, four a set, each set's joints as `wide` says.
     ///
-    /// # Panics
-    /// Panics if width is zero, not a multiple of four or inconsistent with the two arrays.
-    pub fn influences(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) {
-        assert!(width > 0 && width.is_multiple_of(4) && joints.len().is_multiple_of(width) && joints.len() == weights.len());
+    /// Require finite components in 0..=1 and unit sums within 0.0001 for newly authored data.
+    /// Input readers preserve the stored sums so consumers can apply their own acceptance policy.
+    pub fn influences(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) -> Result<(), ReadError> {
+        if width == 0 || !width.is_multiple_of(4) || joints.is_empty() || !joints.len().is_multiple_of(width)
+            || joints.len() != weights.len() || weights.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err(invalid("/attributes", "invalid influence shape or weight"));
+        }
+        if weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>()-1.0).abs()>0.0001) {
+            return Err(invalid("/attributes", "invalid weights, expected unit sum"));
+        }
         let count = joints.len() / width;
         for set in 0..width / 4 {
             let quad = |v: usize| -> [u16; 4] { joints[v * width + set * 4..][..4].try_into().expect("four joints a set") };
@@ -204,24 +223,38 @@ impl<'a> Bin<'a> {
             attributes.insert(format!("JOINTS_{set}"), json!(at));
             attributes.insert(format!("WEIGHTS_{set}"), json!(weighed));
         }
+        Ok(())
     }
 
     /// The inverse bind matrices of a skin's joints, in their order.
-    pub fn inverse_binds(&mut self, inverses: impl ExactSizeIterator<Item = [f32; 16]>) -> usize {
-        let count = inverses.len();
-        let view = self.view_f32(count * 16, None, |out| out.as_chunks_mut::<16>().0.iter_mut().zip(inverses).for_each(|(o, a)| *o = a));
-        self.accessor(view, FLOAT, "MAT4", count)
+    /// Reject empty or nonfinite matrices before allocating a view.
+    pub fn inverse_binds(&mut self, matrices: &[[f32; 16]]) -> Result<usize, ReadError> {
+        if matrices.is_empty() || matrices.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(invalid("/inverseBindMatrices", "expected finite matrices"));
+        }
+        let view = self.view_f32(matrices.len() * 16, None, |out| out.copy_from_slice(matrices.as_flattened()));
+        Ok(self.accessor(view, FLOAT, "MAT4", matrices.len()))
     }
 
     /// Sets an accessor's bounds, which glTF requires of `POSITION` and animation inputs.
-    pub fn bound(&mut self, accessor: usize, min: &[f32], max: &[f32]) {
-        self.accessors[accessor]["min"] = numbers(min);
-        self.accessors[accessor]["max"] = numbers(max);
+    pub fn bound(&mut self, accessor: usize, min: &[f32], max: &[f32]) -> Result<(), ReadError> {
+        let a = self.accessors.get(accessor).ok_or_else(|| invalid("/accessors", "missing accessor"))?;
+        let width = crate::accessor::width_of(a["type"].as_str().unwrap_or(""))?;
+        if min.len() != width || max.len() != width || min.iter().zip(max).any(|(x,y)| !x.is_finite() || !y.is_finite() || x > y) {
+            return Err(invalid(format!("/accessors/{accessor}"), "invalid bounds"));
+        }
+        self.accessors[accessor]["min"] = numbers(min)?;
+        self.accessors[accessor]["max"] = numbers(max)?;
+        Ok(())
     }
 
     /// A morph target's positions as a sparse accessor over `vertices`.
     /// `moved` ascends by vertex, as glTF requires of sparse indices.
-    pub fn morph(&mut self, vertices: usize, moved: &[(u32, [f32; 3])]) -> usize {
+    pub fn morph(&mut self, vertices: usize, moved: &[(u32, [f32; 3])]) -> Result<usize, ReadError> {
+        if moved.is_empty() || vertices > u32::MAX as usize || moved.windows(2).any(|w| w[0].0 >= w[1].0)
+            || moved.iter().any(|(i, v)| *i as usize >= vertices || v.iter().any(|x| !x.is_finite())) {
+            return Err(invalid("/sparse", "expected finite, strictly increasing in-range deltas"));
+        }
         let indices = self.view_u32(moved.len(), None, |out| {
             for (slot, (at, _)) in out.iter_mut().zip(moved) {
                 *slot = *at;
@@ -243,15 +276,15 @@ impl<'a> Bin<'a> {
             "componentType": FLOAT,
             "count": vertices,
             "type": "VEC3",
-            "min": numbers(&min),
-            "max": numbers(&max),
+            "min": numbers(&min)?,
+            "max": numbers(&max)?,
             "sparse": {
                 "count": moved.len(),
                 "indices": { "bufferView": indices, "componentType": UNSIGNED_INT },
                 "values": { "bufferView": values },
             },
         }));
-        self.accessors.len() - 1
+        Ok(self.accessors.len() - 1)
     }
 
     /// Appends `part`, whose views and accessors number from zero, without copying
