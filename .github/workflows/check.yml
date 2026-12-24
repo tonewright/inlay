@@ -120,5 +120,6 @@ jobs:
           command: check licenses advisories sources bans
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: --manifest-path fuzz/Cargo.toml --locked
+          manifest-path: ./fuzz/Cargo.toml
+          arguments: --locked
           command: check licenses advisories sources bans
