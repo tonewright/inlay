@@ -1,0 +1,49 @@
+# Inlay
+
+**Status — partly built · 2026-12-24.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
+
+Inlay changes vertex positions while preserving vertex order, custom data, skin weights and morph deltas.
+It accepts bytes and returns bytes. The caller chooses the mesh and owns file access.
+
+## Lift a mesh by ten centimetres
+
+The mesh uses metres in its local frame. Mesh indices start at zero. An edit affects every instance of the selected mesh.
+
+```rust
+use inlay::{Parsed, ReadError};
+
+fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
+    let model = Parsed::of(source)?;
+    let mut points = model.positions(mesh)?;
+    for point in &mut points {
+        point[1] += 0.1;
+    }
+    model.with_positions(mesh, &points)?.to_bytes()
+}
+```
+
+| Task | API |
+| --- | --- |
+| Inspect or assemble a binary model | `Parsed::of`, `Parsed::built`, `Bin`, `glb::write` |
+| Read packed, strided, normalized or sparse data | `Parsed::accessor`, `Parsed::attribute`, `Accessor::floats`, `Accessor::integers` |
+| Read a custom vertex identity stream | `Parsed::vertex_ids` with the caller's semantic name |
+| Verify exclusive storage or compare a proposed edit | `Parsed::check_position_edit`, `Parsed::check_position_changes` |
+| Change dense float32 positions | `Parsed::positions`, `Parsed::with_positions` |
+
+Unmodified files round-trip byte for byte. Edited files preserve unrelated binary data. Updating bounds can reserialize JSON.
+Read the [format contract](docs/FORMAT.md) before relying on file hashes or accepting untrusted input.
+
+## Build and integrate
+
+Use the pinned Rust toolchain on little-endian Windows or Linux. Run `cargo test --locked` from a clean checkout.
+A consumer with read access to this repository can pin a reviewed revision in its Cargo manifest.
+
+```toml
+[dependencies]
+inlay = { git = "https://github.com/tonewright/inlay", rev = "<full commit SHA>" }
+```
+
+Keep one revision across direct and transitive consumers. Check with `cargo tree --locked -i inlay`.
+See [ownership](docs/BOUNDARIES.md), [roadmap](ROADMAP.md), [contributing](CONTRIBUTING.md) and [provenance](docs/PROVENANCE.md).
+
+[GPL-3.0-or-later](LICENSE). No game or author assets are included.

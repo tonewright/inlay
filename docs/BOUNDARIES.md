@@ -1,0 +1,33 @@
+# Project boundaries
+
+**Status — built · 2026-12-24.** Inlay owns portable GLB storage. This document proposes how consumers can adopt it independently.
+
+| Operation | Owner |
+| --- | --- |
+| Header, JSON, BIN, padding, segmented buffers | Inlay · `glb`, `parsed`, `chunk` |
+| Construct views, accessors, skin streams and morphs | Inlay · `bin` |
+| Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
+| Check shared storage, apply positions and compare edits | Inlay · `positions` |
+| Fit identity, exact source digest, permitted meshes, correction stacks, portable shapes and replay math | Cadenza and its separate `mesh-edit` crate |
+| Scene naming, game attribute meanings, vertex mapping, coordinate conversion, Blender and native export | Overtone |
+| Opening files, permissions, staging, publishing and rollback | Each caller |
+
+## Dependency direction
+
+Both consumers can pin the same Inlay revision. Inlay builds without either checkout. Keep replay math independent of GLB.
+A standalone crate inside Cadenza would work for position edits alone. A separate repository lets format changes and
+fixture tests ship independently of authoring and runtime features.
+
+## Adoption
+
+1. Keep the existing consumer's selection rules. Cadenza requires a unique mesh and one instance with a single packed
+   triangle primitive. Overtone can resolve a node name and gather several primitives.
+2. Run old and new paths on the same fixtures. Compare vertex order, positions, custom lanes, rejected edits, bounds
+   and serialized output. Review regenerated model hashes separately.
+3. Switch one caller at a time and remove the replaced implementation in the same change. Keep host checks and their tests.
+4. Verify package licenses and private repository access in each build. Revert manifest and lockfile together if needed.
+
+## What ships
+
+The Cargo package contains source, synthetic tests, Cargo metadata, the README, license and provenance. Local fixtures,
+captures, host adapters and credentials stay outside the package. Registry publishing is disabled.

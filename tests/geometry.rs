@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use inlay::{Bin, Parsed, bin::{ARRAY_BUFFER, FLOAT, UNSIGNED_INT}, glb};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+
+fn make() -> Parsed<'static> {
+    let mut bin = Bin::default();
+    let mut primitives = Vec::new();
+    for piece in 0..2 {
+        let v = bin.view_f32(3 * 4, Some(ARRAY_BUFFER), |out|
+            out.copy_from_slice(&[0.,0.,0.,9., 1.,0.,0.,8., 0.,1.,0.,7.]));
+        bin.views[v]["byteStride"] = json!(16);
+        let pos = bin.accessor(v, FLOAT, "VEC3", 3);
+        bin.bound(pos, &[0.;3], &[1.,1.,0.]);
+        let attr = bin.accessor(v, FLOAT, "SCALAR", 3);
+        bin.accessors[attr]["byteOffset"] = json!(12);
+        let id = if piece == 0 {
+            bin.floats("VEC4", 4, 3, |out| out.copy_from_slice(&[42.,0.,0.,0., 4.,0.,0.,0., 42.,0.,0.,0.]))
+        } else {
+            let at = bin.view_u32(3, Some(ARRAY_BUFFER), |out| out.copy_from_slice(&[33, 2, 1]));
+            bin.accessor(at, UNSIGNED_INT, "SCALAR", 3)
+        };
+        let idx = bin.indices(3, &[0,1,2]);
+        let morph = bin.morph(3, &[(1, [0.1, 0.2, 0.3])]);
+        primitives.push(json!({"attributes":{"POSITION":pos, "_ID":id,"_SAMPLE":attr},
+            "indices":idx,"targets":[{"POSITION":morph}]}));
+    }
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bin.byte_length()}],
+        "accessors":bin.accessors, "bufferViews":bin.views, "nodes":[{"mesh":0,"name":"Node"}],
+        "meshes":[{"name":"Mesh","primitives":primitives,"extras":{"team":{"tag":"kept"}}}]});
+    Parsed::built(Cow::Owned(doc), bin.into_pieces())
+}
+
+#[test]
+fn round_trip_is_exact_even_for_noncanonical_json() {
+    let mut file = vec![];
+    let doc = r#"{ "asset": { "version": "2.0" } }"#;
+    glb::write(&mut file, doc, 0, std::iter::empty()).unwrap();
+    let p = Parsed::of(&file).unwrap();
+    assert!(p.bin().is_empty());
+    assert_eq!(p.to_bytes().unwrap(),file);
+    assert!(glb::write(&mut vec![], doc, 8, [&[1;4][..]].into_iter()).is_err());
+    assert!(glb::length(usize::MAX, 1).is_err());
+}
+
+#[test]
+fn edits_preserve_custom_lanes_identity_morphs_and_the_other_primitive() {
+    let file = make().to_bytes().unwrap();
+    let p = Parsed::of(&file).unwrap();
+    let before = p.bin().whole().into_owned();
+    let mut points = p.positions(0).unwrap();
+    assert_eq!(points.len(),6);
+    points[0][0] = -0.5;
+    let out = p.with_positions(0,&points).unwrap().to_bytes().unwrap();
+    let result = Parsed::of(&out).unwrap();
+    assert_eq!(result.positions(0).unwrap(),points);
+    assert_eq!(&result.bin().whole()[4..], &before[4..]);
+    assert_eq!(result.vertex_ids(0,0,"_ID").unwrap(),[42,4,42]);
+    assert_eq!(result.vertex_ids(0,1,"_ID").unwrap(),[33,2,1]);
+    assert_eq!(result.attribute(0,0,"_SAMPLE").unwrap().values(),[9.,8.,7.]);
+    assert_eq!(result.document()["meshes"][0]["extras"]["team"]["tag"],"kept");
+    assert_eq!(result.document()["accessors"][0]["min"][0],-0.5);
+    assert_eq!(result.accessor(4).unwrap().values(),[0.,0.,0.,0.1,0.2,0.3,0.,0.,0.]);
+}
+
+#[test]
+fn unchanged_extrema_keep_json_and_no_op_keeps_every_byte() {
+    let bytes = make().to_bytes().unwrap();
+    let p = Parsed::of(&bytes).unwrap();
+    let mut points = p.positions(0).unwrap();
+    let p = p.with_positions(0,&points).unwrap();
+    assert_eq!(p.to_bytes().unwrap(),bytes);
+    points[0][0] = 0.25;
+    let out = p.with_positions(0,&points).unwrap().to_bytes().unwrap();
+    let range = inlay::json_chunk(&bytes).unwrap();
+    assert_eq!(out[range.clone()],bytes[range]);
+    assert_eq!(Parsed::of(&out).unwrap().positions(0).unwrap(),points);
+}
+
+#[test]
+fn rejects_aliases_even_outside_the_selected_primitive() {
+    for (path,value) in [
+        ("/meshes/0/primitives/1/targets/0/POSITION",json!(0)),
+        ("/meshes/0/primitives/1/attributes/_SAMPLE",json!(0)),
+        ("/accessors/1/byteOffset",json!(8)),
+        ("/bufferViews/1/byteOffset",json!(0)),
+        ("/accessors/4/sparse/values/bufferView",json!(0)),
+    ] {
+        let mut p = make();
+        *p.document_mut().pointer_mut(path).unwrap() = value;
+        assert!(p.check_position_edit(0).is_err(),"{path}");
+    }
+    for (name, value) in [
+        ("skins",json!([{"inverseBindMatrices":0}])),
+        ("images",json!([{"bufferView":0}])),
+        ("animations",json!([{"samplers":[{"input":0}]}])),
+        ("extensionsUsed",json!(["UNHANDLED_geometry"])),
+    ] {
+        let mut p = make();
+        p.document_mut()[name] = value;
+        assert!(p.check_position_edit(0).is_err(),"{name}");
+    }
+}
+
+#[test]
+fn rejects_invalid_layouts_and_data() {
+    for (path,bad) in [
+        ("/bufferViews/0/byteStride",json!(8)),
+        ("/bufferViews/0/byteLength",json!(36)),
+        ("/accessors/0/count",json!(u64::MAX)),
+        ("/bufferViews/0/byteOffset",json!(-1)),
+
+    ] {
+        let mut p = make();
+        *p.document_mut().pointer_mut(path).unwrap() = bad;
+        assert!(p.positions(0).is_err(),"{path}");
+    }
+    let mut invalid = make();
+    invalid.document_mut()["accessors"][0]["normalized"] = Value::Bool(true);
+    assert!(invalid.positions(0).is_err());
+    assert!(make().with_positions(0,&[[0.;3];2]).is_err());
+    assert!(make().with_positions(0,&[[f32::NAN;3];6]).is_err());
+    let p = make();
+    assert!(p.accessor(0).unwrap().floats(0..4, &mut [[0.;3];4]).is_err());
+    assert!(p.accessor(0).unwrap().index_range(0..2,&mut [0;2]).is_err());
+}
+
+#[test]
+fn rejects_truncated_misdeclared_and_extra_chunks() {
+    let bytes = make().to_bytes().unwrap();
+    for end in 0..bytes.len() { assert!(Parsed::of(&bytes[..end]).is_err()); }
+    let bin = inlay::json_chunk(&bytes).unwrap().end;
+    for at in [0,4,8,12,16,bin,bin+4] {
+        let mut bad = bytes.clone();
+        bad[at] ^= 1;
+        assert!(Parsed::of(&bad).is_err(),"{at}");
+    }
+    let mut bad = bytes;
+    bad.extend_from_slice(b"\0\0\0\0MORE");
+    let len = bad.len() as u32;
+    bad[8..12].copy_from_slice(&len.to_le_bytes());
+    assert!(Parsed::of(&bad).is_err());
+}
+
+#[test]
+fn capture_distinguishes_an_edit_from_a_changed_custom_lane() {
+    let source = make();
+    let mut edits = source.positions(0).unwrap();
+    edits[3][2] = 2.0;
+    let edited = make().with_positions(0,&edits).unwrap();
+    source.check_position_changes(&edited,0).unwrap();
+    let mut bytes = edited.to_bytes().unwrap();
+    let at = inlay::json_chunk(&bytes).unwrap().end + 8;
+    bytes[at + 12] ^= 1;
+    assert!(source.check_position_changes(&Parsed::of(&bytes).unwrap(),0).is_err());
+    let mut altered = make();
+    altered.document_mut()["meshes"][0]["name"] = json!("Renamed");
+    assert!(source.check_position_changes(&altered,0).is_err());
+}

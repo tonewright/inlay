@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "inlay"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/tonewright/inlay"
+readme = "README.md"
+include = ["src/**/*.rs", "tests/**/*.rs", "README.md", "LICENSE", "Cargo.toml", "Cargo.lock", "docs/PROVENANCE.md"]
+publish = false
+description = "GLB 2.0 binary geometry, custom attributes and checked position editing"
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["min_const_generics"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"

@@ -1,0 +1,147 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A `.glb` as its readers take it: the glTF document and the binary chunk, read from a file's bytes or handed over
+//! by the writer that built them, with no bytes in between.
+
+use std::borrow::Cow;
+
+use serde_json::Value;
+
+use super::accessor::Accessor;
+use super::ReadError;
+use crate::chunk::{Chunk, Held, Piece};
+
+/// A `.glb`'s document and binary chunk.
+pub struct Parsed<'a> {
+    pub(crate) document: Cow<'a, Value>,
+    pub(crate) bin: Held<'a>,
+    pub(crate) original: Option<&'a [u8]>,
+    pub(crate) original_json: Option<&'a [u8]>,
+}
+
+impl<'a> Parsed<'a> {
+    /// The `.glb` whose bytes are `data`; refused where they are not a glTF 2 binary.
+    pub fn of(data: &'a [u8]) -> Result<Parsed<'a>, ReadError> {
+        let (document, bin) = chunks(data)?;
+        Ok(Parsed { document: Cow::Owned(document), bin: Held::Whole(Cow::Borrowed(bin)), original: Some(data), original_json: Some(&data[json_chunk(data)?]) })
+    }
+
+    /// Assemble a document from trusted, four-byte-aligned pieces. Each view must fit a single piece.
+    pub fn built(document: Cow<'a, Value>, pieces: Vec<Piece<'a>>) -> Parsed<'a> {
+        Parsed { document, bin: Held::pieces(pieces), original: None, original_json: None }
+    }
+
+    /// The glTF document.
+    pub fn document(&self) -> &Value {
+        &self.document
+    }
+
+    /// The glTF document, to change before [`Parsed::to_bytes`] writes it with the binary chunk unchanged.
+    pub fn document_mut(&mut self) -> &mut Value {
+        self.original = None;
+        self.original_json = None;
+        self.document.to_mut()
+    }
+
+    /// The binary chunk; empty where the file has none.
+    pub fn bin(&self) -> Chunk<'_> {
+        self.bin.chunk()
+    }
+
+    /// Accessor `at`, resolved against the binary chunk.
+    pub fn accessor(&self, at: usize) -> Result<Accessor<'_>, ReadError> {
+        Accessor::of(&self.document, self.bin(), at)
+    }
+
+    /// Buffer view `view`'s bytes, as an image's are held.
+    pub fn view(&self, view: usize) -> Result<&[u8], ReadError> {
+        super::accessor::whole(&self.document, self.bin(), view)
+    }
+
+    /// The `.glb` it reads as, in one buffer.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, ReadError> {
+        if let Some(original) = self.original { return Ok(original.to_vec()); }
+        let json = match self.original_json {
+            Some(original) => Cow::Borrowed(std::str::from_utf8(original).map_err(|e| ReadError::Malformed(e.to_string()))?),
+            None => Cow::Owned(self.document.to_string()),
+        };
+        let bin = self.bin();
+        let err = |e: std::io::Error| ReadError::Malformed(e.to_string());
+        let mut out = Vec::with_capacity(crate::glb::length(json.len(), bin.len()).map_err(err)?);
+        crate::glb::write(&mut out, &json, bin.len(), bin.runs()).map_err(err)?;
+        Ok(out)
+    }
+
+    /// Access a named attribute, including custom semantics, without converting its data.
+    pub fn attribute(&self, mesh: usize, primitive: usize, semantic: &str) -> Result<Accessor<'_>, ReadError> {
+        let id = self.document["meshes"][mesh]["primitives"][primitive]["attributes"][semantic]
+            .as_u64().ok_or_else(|| ReadError::Malformed(format!("missing {semantic}")))?;
+        self.accessor(id as usize)
+    }
+
+    /// Ordered vertex identifiers from unsigned scalars or the first lane of float attributes. Repeated IDs are preserved for split vertices.
+    pub fn vertex_ids(&self, mesh: usize, primitive: usize, semantic: &str) -> Result<Vec<u32>, ReadError> {
+        let ids = self.attribute(mesh, primitive, semantic)?;
+        if ids.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
+            return Err(ReadError::Malformed("vertex ID count differs from POSITION".into()));
+        }
+        if ids.component_type() == 5126 && matches!(ids.width(), 1 | 4) {
+            let mut values = vec![[0.0]; ids.count()];
+            ids.floats(0..ids.count(), &mut values)?;
+            return values.into_iter().map(|[v]| {
+                if (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0 { Ok(v as u32) }
+                else { Err(ReadError::Malformed("vertex ID is not an exact 24-bit integer".into())) }
+            }).collect();
+        }
+        let mut out = vec![0; ids.count()];
+        ids.index_range(0..ids.count(), &mut out)?;
+        Ok(out)
+    }
+}
+
+fn word(data: &[u8], at: usize) -> Result<usize, ReadError> {
+    data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+        .ok_or_else(|| ReadError::Malformed("truncated GLB header".into()))
+}
+
+/// Return the padded JSON range of a complete GLB.
+pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
+    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || word(data, 8)? != data.len() {
+        return Err(ReadError::Malformed("invalid GLB 2.0 header or length".into()));
+    }
+    let len = word(data, 12)?;
+    if data.get(16..20) != Some(b"JSON") || len % 4 != 0 || len > data.len() - 20 {
+        return Err(ReadError::Malformed("invalid JSON chunk".into()));
+    }
+    Ok(20..20 + len)
+}
+
+/// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.
+pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
+    let json = json_chunk(data)?;
+    let at = json.end;
+    let document: Value = serde_json::from_slice(&data[json]).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
+    if document["asset"]["version"] != "2.0" {
+        return Err(ReadError::Unsupported("asset version other than 2.0".into()));
+    }
+    let bin = if data.len() == at { &[][..] } else {
+        let tail = &data[at..];
+        let len = word(tail, 0)?;
+        if tail.get(4..8) != Some(b"BIN\0") || len % 4 != 0 || len != tail.len() - 8 {
+            return Err(ReadError::Malformed("invalid BIN length or unexpected chunk".into()));
+        }
+        &tail[8..]
+    };
+    match document.get("buffers") {
+        None if bin.is_empty() => (),
+        Some(buffers) if buffers.as_array().is_some_and(|b| b.len() == 1) && buffers[0].get("uri").is_none() => {
+            let declared = buffers[0]["byteLength"].as_u64().ok_or_else(|| ReadError::Malformed("missing buffer length".into()))?;
+            if declared > bin.len() as u64 || bin.len() as u64 - declared > 3 {
+                return Err(ReadError::Malformed("buffer length differs from BIN".into()));
+            }
+        }
+        _ => return Err(ReadError::Unsupported("expected a single embedded buffer".into())),
+    }
+    Ok((document, bin))
+}
