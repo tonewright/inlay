@@ -2,6 +2,9 @@
 
 **Status — built · 2026-12-24.** Use this guide for changes to the Rust library and synthetic regression tests.
 
+Follow the [code of conduct](CODE_OF_CONDUCT.md). Report sensitive issues through [security reporting](SECURITY.md).
+See the [release policy](RELEASING.md) for the minimum Rust version and compatibility checks.
+
 ## Start here
 
 Read [the repository rules](CLAUDE.md) and [ownership boundaries](docs/BOUNDARIES.md).
@@ -17,7 +20,7 @@ Run the focused test as you work. For example, `cargo test --locked rejects_alia
 Before handing off a change, run the applicable checks from the root.
 
 Set `RUSTDOCFLAGS` with `export RUSTDOCFLAGS="-D warnings"` in Bash or `$env:RUSTDOCFLAGS = "-D warnings"`
-in PowerShell. Use these commands on both Linux and Windows.
+in PowerShell. Use these commands on Linux, Windows and macOS.
 
 ```sh
 cargo clippy --locked -p inlay --all-targets -- -D warnings
@@ -25,12 +28,13 @@ cargo test --locked -p inlay
 cargo test --locked -p inlay --no-default-features
 cargo doc --locked -p inlay --no-deps --lib
 cargo build --locked -p inlay --release
-cargo package --locked --list
+cargo run --locked --example workflows
+python tools/package.py
 git diff --check
 ```
 
 `cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API.
-Use `cargo package --locked --allow-dirty --list` when reviewing an uncommitted change. Compare the file list
+Use `cargo package --locked --allow-dirty --list` for a preliminary file check before committing. Compare the file list
 with the [package boundary](docs/BOUNDARIES.md#what-ships).
 
 Review the [dependency audit](docs/DEPENDENCIES.md) before adding a crate or changing its features.
@@ -50,9 +54,14 @@ Record revisions, differences in serialized output and any unverified behavior.
 7. Follow [performance measurements](docs/PERFORMANCE.md) for changes to storage or decoding. CI records timings separately from correctness checks.
 
 CI archives LLVM summaries and LCOV data under `line-coverage`. Set `COVERAGE_BASE` to a local Git revision
-to check modified executable lines in `src`. CI uses the first parent. Changes with at least 20 executable
+to check modified executable lines in `src`. CI compares a push to its prior tip and a pull request to its base. Changes with at least 20 executable
 lines require 80% changed-line coverage. Review the uncovered list in `target/coverage/changed.json`.
 Generated tests also compare strided and sparse output against gltf-rs.
+
+The [independent input procedure](docs/ROUNDTRIP.md#independent-inputs-in-05) includes two optional
+tests. Ordinary `cargo test` leaves them ignored to avoid requiring network access or Blender. CI runs
+both explicitly. Dependabot proposes Cargo, validator and workflow updates for manual review.
+Update both Cargo lockfiles together when shared dependencies change.
 
 ## Coverage-guided testing on Linux
 

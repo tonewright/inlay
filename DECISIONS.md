@@ -11,4 +11,5 @@
 - [Provenance](docs/PROVENANCE.md) identifies source revisions, adapted files and licenses.
 - [Round trip](docs/ROUNDTRIP.md) records synthetic comparisons with both consumers.
 - [Changelog](CHANGELOG.md) covers consumer-visible changes in each version.
+- [Releasing](RELEASING.md) defines private Git releases, compatibility and minimum toolchain policy.
 - [Roadmap](ROADMAP.md) tracks adoption and remaining work.

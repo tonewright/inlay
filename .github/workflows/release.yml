@@ -1,0 +1,62 @@
+name: Private GitHub release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require a green main commit and matching changelog
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh run list --workflow check.yml --event push --commit "$GITHUB_SHA" -L 1 --json conclusion --jq '.[0].conclusion')" = success
+          test "$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$VERSION"
+          grep -Fx "## $VERSION" CHANGELOG.md
+      - run: python3 tools/package.py
+
+  release:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Tag verified source in the private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" > changelog.md
+          awk -v version="$VERSION" -v prefix="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/" '
+            /^## / {active = ($2 == version); next}
+            active {gsub(/\]\(docs\//, "](" prefix "docs/"); gsub(/\]\(examples\//, "](" prefix "examples/"); print}
+          ' changelog.md > notes.md
+          test -s notes.md
+          printf '\n[Migration guide](https://github.com/%s/blob/%s/docs/VALIDATION.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> notes.md
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq 'length')" = 0
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Inlay $VERSION" --notes-file notes.md

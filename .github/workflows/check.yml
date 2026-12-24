@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [windows-latest, ubuntu-24.04, macos-15, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -34,6 +34,9 @@ jobs:
       - run: cargo test --locked -p inlay
       - run: cargo test --locked -p inlay --no-default-features
       - run: cargo doc --locked -p inlay --no-deps --lib
+      - run: cargo doc --locked -p inlay --no-deps --lib --no-default-features
+      - run: cargo run --locked --example workflows
+      - run: cargo run --locked --example workflows --no-default-features
       - run: cargo build --locked -p inlay --release
       - run: cargo package --locked --list
 
@@ -44,12 +47,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - run: rustup component add llvm-tools-preview
       - run: python3 tools/coverage.py
         env:
-          COVERAGE_BASE: HEAD^
-      - uses: actions/upload-artifact@v4
+          COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+      - uses: actions/upload-artifact@v7
         with:
           name: line-coverage
           path: |
@@ -67,6 +70,41 @@ jobs:
         env:
           INLAY_CASES: 10000
         run: cargo test --locked --release -p inlay --test generated
+  interoperability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 tools/corpus.py
+      - run: cargo test --locked --test interoperability -- --ignored khronos
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: python3 tools/blender.py
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 tools/package.py
+      - name: Install pinned cargo-semver-checks
+        run: |
+          file=cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
+          curl --retry 3 -fsSL "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/$file" -o "$RUNNER_TEMP/$file"
+          echo "3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b  $RUNNER_TEMP/$file" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" cargo-semver-checks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Check both supported APIs against the 0.5 baseline
+        env:
+          BASE: 4531fde8ff188f7617ff6892fc58b4adc6f44ee2
+        run: |
+          cargo semver-checks --baseline-rev "$BASE" --release-type minor --all-features
+          cargo semver-checks --baseline-rev "$BASE" --release-type minor --only-explicit-features
+
   measurements:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -82,7 +120,7 @@ jobs:
           lscpu >> target/metrics/environment.txt
           cargo bench --locked --bench geometry | tee target/metrics/timings.txt
           cargo bench --locked --bench allocations | tee target/metrics/heap.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: geometry-metrics
           path: target/metrics
@@ -102,7 +140,7 @@ jobs:
         env:
           SECONDS_TO_RUN: ${{ github.event_name == 'schedule' && '180' || '20' }}
         run: cargo +nightly-2026-10-05 fuzz run roundtrip target/seeds -- -max_total_time="$SECONDS_TO_RUN" -max_len=65536 -timeout=10
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: failing-inputs
