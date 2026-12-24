@@ -4,7 +4,8 @@
 //! Read and write glTF 2.0 binary files in memory. Edit positions by mesh index.
 //! Callers own file access, scene naming and game-specific attribute semantics.
 //!
-//! Use [Metadata] to inspect names, [Parsed::validated] for geometry and [Parsed::of]
+//! Use [Metadata] to inspect names, [GeometryReader] to extract mesh data,
+//! [Parsed::validated] to check geometry and [Parsed::of]
 //! for container checks alone. [Parsed::validate] checks a mutable model again after edits.
 //! Use [Parsed::write_positions] to send a checked edit to a buffered writer.
 //!
@@ -27,6 +28,9 @@ pub mod bin;
 pub mod chunk;
 pub mod glb;
 mod parsed;
+mod layout;
+mod reader;
+pub use reader::GeometryReader;
 mod validate;
 mod geometry;
 pub use geometry::InfluenceSet;

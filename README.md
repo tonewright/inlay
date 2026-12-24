@@ -25,6 +25,7 @@ fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
 | Task | API |
 | --- | --- |
 | List names without loading binary data | `Metadata::read`, `Metadata::of` |
+| Extract ordered geometry without building the editable JSON tree | `GeometryReader::of`, `positions`, `attribute`, `triangle_indices`, `morph_positions` |
 | Check core storage and geometry | `Parsed::validated`, `Parsed::validate`, `Parsed::validate_storage` |
 | Read ordered scene facts | `nodes`, `mesh_names`, `instances`, `primitives`, `skin_joints`, `mesh_weights` |
 | Decode mesh data | `attribute_f32`, `triangle_indices`, `influence_set`, `inverse_bind_matrices` |
@@ -42,6 +43,12 @@ Read the [format contract](docs/FORMAT.md) before relying on file hashes or acce
 See the [validation and migration guide](docs/VALIDATION.md), [performance notes](docs/PERFORMANCE.md)
 and [runnable triangle example](examples/triangle.rs). Inlay checks core binary geometry. Keep a full schema
 validator for materials, extensions and other glTF features outside that scope.
+
+## Measure your workload
+
+Run `cargo bench --locked --bench geometry` for checked comparisons with gltf-rs 1.4.1.
+Run `cargo bench --locked --bench allocations` separately for allocation counts, total allocated bytes and peak
+live heap. See [measurements and limitations](docs/PERFORMANCE.md).
 
 ## Build and integrate
 

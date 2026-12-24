@@ -40,3 +40,7 @@ __pycache__/
 Thumbs.db
 
 /.github/validator/node_modules/
+
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/

@@ -36,11 +36,26 @@ fn generated_edits_preserve_all_other_bytes_and_sparse_deltas() {
         let bytes = Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap();
         let mut p = Parsed::validated(&bytes).unwrap();
         assert_eq!(p.positions(0).unwrap(), data);
+        let fast = inlay::GeometryReader::of(&bytes).unwrap();
+        assert_eq!(fast.positions(0).unwrap(), data);
+        let glb = gltf::binary::Glb::from_slice(&bytes).unwrap();
+        let typed = gltf::Document::from_json(serde_json::from_slice(&glb.json).unwrap()).unwrap();
+        let primitive = typed.meshes().next().unwrap().primitives().next().unwrap();
+        let native = primitive.reader(|_| glb.bin.as_deref()).read_positions().unwrap().collect::<Vec<_>>();
+        assert_eq!(native, data, "seed {seed}");
         let mut delta = vec![[0.;3]; n];
         for i in (0..n).step_by(1 + seed % 17) { delta[i] = [1.,-0.125,0.]; }
         p.append_position_morph(0, "Test", -1., &delta).unwrap();
         let appended = p.to_bytes().unwrap();
         let source = Parsed::validated(&appended).unwrap();
+        let fast = inlay::GeometryReader::of(&appended).unwrap();
+        assert_eq!(fast.morph_positions(0,0,0).unwrap().values().unwrap(), delta.concat());
+        let glb = gltf::binary::Glb::from_slice(&appended).unwrap();
+        let typed = gltf::Document::from_json(serde_json::from_slice(&glb.json).unwrap()).unwrap();
+        let target = typed.meshes().next().unwrap().primitives().next().unwrap().morph_targets().next().unwrap();
+        let expected = gltf::accessor::Iter::<[f32;3]>::new(target.positions().unwrap(), |_| glb.bin.as_deref())
+            .unwrap().collect::<Vec<_>>();
+        assert_eq!(expected, delta, "sparse seed {seed}");
         assert_eq!(source.morph_positions(0,0,0).unwrap().values().unwrap(), delta.concat());
         let mut points = data;
         let changed = seed % n;

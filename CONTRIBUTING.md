@@ -48,6 +48,22 @@ Record revisions, differences in serialized output and any unverified behavior.
 6. Set `INLAY_CASES=10000` and run `cargo test --locked --release -p inlay --test generated` to exercise 10,000 layouts and 40,000 deterministic byte mutations. Reproduce failures using the reported seed.
 7. Follow [performance measurements](docs/PERFORMANCE.md) for changes to storage or decoding. CI records timings separately from correctness checks.
 
+CI archives LLVM summaries and LCOV data under `line-coverage`. Set `COVERAGE_BASE` to a local Git revision
+to check modified executable lines in `src`. CI uses the first parent. Changes with at least 20 executable
+lines require 80% changed-line coverage. Review the uncovered list in `target/coverage/changed.json`.
+Generated tests also compare strided and sparse output against gltf-rs.
+
+## Coverage-guided testing on Linux
+
+1. Install the harness tool with `cargo install cargo-fuzz --locked --version 0.13.2`.
+2. Install the nightly toolchain with `rustup toolchain install nightly-2026-10-05 --profile minimal`.
+3. Generate inputs with `cargo run --locked --example triangle -- target/seeds`.
+4. Run `cargo +nightly-2026-10-05 fuzz run roundtrip target/seeds -- -max_total_time=180 -max_len=65536 -timeout=10`.
+5. Check that the run ends without a failure. Minimize any failure in `fuzz/artifacts` and add a synthetic regression before fixing it.
+
+The target checks no-op byte identity, geometry-reader parity and accepted position edits. CI runs a short
+exercise on changes and a longer one weekly. Keep the seed directory separate from the validator outputs.
+
 ## Commits
 
 Use one commit for one complete change. Write a present-tense Conventional Commit subject of at most 72 characters.

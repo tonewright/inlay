@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#![no_main]
+
+use inlay::{GeometryReader, Metadata, Parsed};
+use libfuzzer_sys::fuzz_target;
+
+fuzz_target!(|bytes: &[u8]| {
+    if bytes.len() > 65_536 { return; }
+    let _ = Metadata::read(bytes, 65_536);
+    let fast = GeometryReader::of(bytes);
+    let Ok(p) = Parsed::of(bytes) else { return };
+    assert_eq!(p.to_bytes().unwrap(), bytes);
+    if let Some(accessors) = p.document()["accessors"].as_array() {
+        let total = accessors.iter().try_fold(0u64, |sum, a| sum.checked_add(a["count"].as_u64()?));
+        if total.is_none_or(|n| n > 65_536) { return; }
+    }
+    if p.validate().is_err() { return; }
+    if let Ok(points) = p.positions(0) {
+        if let Ok(fast) = fast {
+            let other = fast.positions(0).unwrap();
+            assert!(points.iter().flatten().zip(other.iter().flatten()).all(|(a,b)| a.to_bits() == b.to_bits()));
+            assert_eq!(points.len(), other.len());
+        }
+        if p.check_position_edit(0).is_ok() {
+            assert_eq!(p.positions_to_bytes(0, &points).unwrap(), bytes);
+        }
+    }
+});

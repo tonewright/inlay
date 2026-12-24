@@ -26,6 +26,7 @@ pub struct Accessor<'a> {
     normalized: bool,
     bytes: &'a [u8],
     stride: usize,
+    pub(crate) aligned: bool,
     sparse: Option<Sparse<'a>>,
 }
 
@@ -45,24 +46,9 @@ pub(crate) fn size_of(component: u64) -> Result<usize, ReadError> {
     })
 }
 
-pub(crate) fn width_of(kind: &str) -> Result<usize, ReadError> {
-    Ok(match kind {
-        "SCALAR" => 1,
-        "VEC2" => 2,
-        "VEC3" => 3,
-        "VEC4" => 4,
-        "MAT4" => 16,
-        other => return Err(ReadError::Malformed(format!("accessor type {other}"))),
-    })
-}
-
-pub(crate) fn number(v: &Value, what: &str) -> Result<usize, ReadError> {
-    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} is not a number")))
-}
-
-pub(crate) fn byte_field(value: &Value, key: &str) -> Result<usize, ReadError> {
-    value.get(key).map_or(Ok(0), |v| number(v, key))
-}
+pub(crate) use crate::layout::{byte_field, number, span, laid, width_of};
+use crate::layout::{Descriptor, Views};
+use serde::Deserialize;
 
 pub(crate) fn element_size(a: &Value) -> Result<usize, ReadError> {
     Ok(size_of(a["componentType"].as_u64().unwrap_or(0))? * width_of(a["type"].as_str().unwrap_or(""))?)
@@ -75,48 +61,13 @@ fn bytes_of(count: usize, element: usize, room: usize, what: &str) -> Result<usi
     }
 }
 
-pub(crate) fn span(document: &Value, bin: usize, view: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize), ReadError> {
-    let v = document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?;
-    if byte_field(v, "buffer")? != 0 {
-        return Err(ReadError::Unsupported("a buffer other than the binary chunk".into()));
-    }
-    let start = byte_field(v, "byteOffset")?;
-    let size = number(&v["byteLength"], "byteLength")?;
-    let stride = byte_field(v, "byteStride")?;
-    let declared = match document.get("buffers") {
-        None => bin,
-        Some(buffers) => number(&buffers[0]["byteLength"], "buffer length")?.min(bin),
-    };
-    if stride > 252 || (v.get("byteStride").is_some() && (stride < 4 || !stride.is_multiple_of(4))) {
-        return Err(ReadError::Malformed("invalid byte stride".into()));
-    }
-    if start.checked_add(size).is_none_or(|end| end > declared) || offset.checked_add(length).is_none_or(|end| end > size) {
-        return Err(ReadError::Malformed(format!("buffer view {view} runs past its data")));
-    }
-    Ok((start + offset..start + offset + length, stride))
-}
-
-fn view_bytes<'a>(document: &Value, bin: Chunk<'a>, view: usize, offset: usize, length: usize) -> Result<(&'a [u8], usize), ReadError> {
+fn view_bytes<'a>(document: &impl Views, bin: Chunk<'a>, view: usize, offset: usize, length: usize) -> Result<(&'a [u8], usize), ReadError> {
     let (at, stride) = span(document, bin.len(), view, offset, length)?;
     Ok((held(bin, view, at)?, stride))
 }
 
 fn held(bin: Chunk<'_>, view: usize, at: Range<usize>) -> Result<&[u8], ReadError> {
     bin.at(at).ok_or_else(|| ReadError::Malformed(format!("buffer view {view} lies across two pieces of its data")))
-}
-
-pub(crate) fn laid(document: &Value, bin: usize, view: usize, offset: usize, count: usize, element: usize) -> Result<(Range<usize>, usize), ReadError> {
-    let (_, declared) = span(document, bin, view, 0, 0)?;
-    let stride = if declared == 0 { element } else { declared };
-    if stride < element {
-        return Err(ReadError::Malformed("stride shorter than element".into()));
-    }
-    let length = match count {
-        0 => Some(0),
-        n => stride.checked_mul(n - 1).and_then(|l| l.checked_add(element)),
-    };
-    let length = length.ok_or_else(|| ReadError::Malformed(format!("buffer view {view} runs past its data")))?;
-    Ok((span(document, bin, view, offset, length)?.0, stride))
 }
 
 pub(crate) fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result<&'a [u8], ReadError> {
@@ -129,72 +80,82 @@ impl<'a> Accessor<'a> {
     pub fn of(document: &Value, bin: impl Into<Chunk<'a>>, at: usize) -> Result<Accessor<'a>, ReadError> {
         let bin = bin.into();
         let a = document["accessors"].get(at).ok_or_else(|| ReadError::Malformed(format!("accessor {at}")))?;
-        let count = number(&a["count"], "count")?;
+        let a = crate::layout::Object::<Descriptor>::deserialize(a).map_err(|e| crate::invalid(format!("/accessors/{at}"), e.to_string()))?;
+        Self::resolve(document, bin, at, &a)
+    }
+
+    pub(crate) fn resolve(document: &impl Views, bin: Chunk<'a>, at: usize, a: &Descriptor) -> Result<Self, ReadError> {
+        let count = a.count;
         if count == 0 || count > u32::MAX as usize {
             return Err(crate::invalid(format!("/accessors/{at}/count"), "expected a positive u32 count"));
         }
-        let width = width_of(a["type"].as_str().unwrap_or(""))?;
-        let component = a["componentType"].as_u64().unwrap_or(0);
+        let width = a.width;
+        let component = a.component_type;
         let element = size_of(component)? * width;
-        let normalized = match a.get("normalized") {
-            None => false,
-            Some(Value::Bool(b)) => *b,
-            _ => return Err(ReadError::Malformed("invalid normalized flag".into())),
-        };
+        let normalized = a.normalized;
         if normalized && matches!(component, FLOAT | UNSIGNED_INT) {
             return Err(ReadError::Malformed("invalid normalized component".into()));
         }
-        let (bytes, stride) = match a.get("bufferView").map(|v| number(v,"bufferView")).transpose()? {
+        let (bytes, stride, aligned) = match a.buffer_view {
             Some(view) => {
-                let (at, stride) = laid(document, bin.len(), view, byte_field(a, "byteOffset")?, count, element)?;
-                (held(bin, view, at)?, stride)
+                let (at, stride) = laid(document, bin.len(), view, a.byte_offset.unwrap_or(0), count, element)?;
+                (held(bin, view, at.clone())?, stride, at.start.is_multiple_of(4))
             }
             None => {
-                if a.get("byteOffset").is_some() {
+                if a.byte_offset.is_some() {
                     return Err(ReadError::Malformed("byteOffset requires a bufferView".into()));
                 }
-                (&[][..], element)
+                (&[][..], element, true)
             }
         };
-        let sparse = match a.get("sparse") {
+        let sparse = match &a.sparse {
             Some(s) => {
-                let sparse = number(&s["count"], "sparse count")?;
+                let sparse = s.count;
                 if sparse == 0 || sparse > count {
                     return Err(ReadError::Malformed(format!("sparse count {sparse} is invalid for accessor count {count}")));
                 }
-                let index_component = s["indices"]["componentType"].as_u64().unwrap_or(0);
+                let index_component = s.indices.component_type;
                 if !matches!(index_component, UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT) {
                     return Err(ReadError::Malformed("invalid sparse index type".into()));
                 }
                 let indices = view_bytes(
                     document,
                     bin,
-                    number(&s["indices"]["bufferView"], "sparse indices")?,
-                    byte_field(&s["indices"], "byteOffset")?,
+                    s.indices.buffer_view,
+                    s.indices.byte_offset,
                     bytes_of(sparse, size_of(index_component)?, bin.len(), "sparse indices")?,
                 )?
                 .0;
                 let values = view_bytes(
                     document,
                     bin,
-                    number(&s["values"]["bufferView"], "sparse values")?,
-                    byte_field(&s["values"], "byteOffset")?,
+                    s.values.buffer_view,
+                    s.values.byte_offset,
                     bytes_of(sparse, element, bin.len(), "sparse values")?,
                 )?
                 .0;
-                let mut previous = None;
-                for raw in indices.chunks_exact(size_of(index_component)?) {
-                    let i = Self::integer_at(raw, index_component, 0) as usize;
-                    if i >= count || previous.is_some_and(|p| i <= p) {
-                        return Err(ReadError::Malformed("sparse indices must increase within the accessor".into()));
+                fn ordered(ids: impl Iterator<Item = u32>, count: usize) -> bool {
+                    let mut lower = 0;
+                    for id in ids {
+                        let id = id as usize;
+                        if id < lower || id >= count { return false; }
+                        lower = id + 1;
                     }
-                    previous = Some(i);
+                    true
+                }
+                let valid = match index_component {
+                    UNSIGNED_BYTE => ordered(indices.iter().copied().map(u32::from), count),
+                    UNSIGNED_SHORT => ordered(indices.as_chunks::<2>().0.iter().map(|&v| u16::from_le_bytes(v) as u32), count),
+                    _ => ordered(indices.as_chunks::<4>().0.iter().map(|&v| u32::from_le_bytes(v)), count),
+                };
+                if !valid {
+                    return Err(ReadError::Malformed("sparse indices must increase within the accessor".into()));
                 }
                 Some(Sparse { count: sparse, indices, index_component, values })
             }
             None => None,
         };
-        Ok(Accessor { count, width, component, normalized, bytes, stride, sparse })
+        Ok(Accessor { count, width, component, normalized, bytes, stride, aligned, sparse })
     }
 
     /// Element `i`'s component `c` as a float, normalized integers scaled as glTF defines.
@@ -235,6 +196,11 @@ impl<'a> Accessor<'a> {
         } else if self.component == FLOAT && self.width == W && self.stride == W * 4 {
             let len = out.len().min(range.len()) * self.stride;
             bytemuck::cast_slice_mut::<_, u8>(out)[..len].copy_from_slice(&self.bytes[range.start * self.stride..][..len]);
+        } else if self.component == FLOAT && self.width == W {
+            let raw = &self.bytes[range.start * self.stride..];
+            for (row, record) in out.iter_mut().zip(raw.chunks(self.stride)) {
+                bytemuck::bytes_of_mut(row).copy_from_slice(&record[..W * 4]);
+            }
         } else if self.component == FLOAT && self.stride == self.width * 4 && self.width > W {
             let raw = &self.bytes[range.start * self.stride..range.end * self.stride];
             for (o, chunk) in out.iter_mut().zip(raw.chunks_exact(self.stride)) {
@@ -251,8 +217,16 @@ impl<'a> Accessor<'a> {
                 }
             }
         }
-        let n = self.width.min(W);
-        self.each_sparse(range, |at, raw| (0..n).for_each(|c| out[at][c] = Self::float_at(raw, self.component, self.normalized, c)));
+        if let Some(s) = &self.sparse
+            && self.component == FLOAT && self.width == W && s.index_component == UNSIGNED_INT
+            && range.start == 0 && range.end == self.count {
+            for (id, value) in s.indices.as_chunks::<4>().0.iter().zip(s.values.chunks_exact(W * 4)) {
+                let row = &mut out[u32::from_le_bytes(*id) as usize];
+                bytemuck::bytes_of_mut(row).copy_from_slice(value);
+            }
+        } else {
+            self.each_sparse(range, |at, raw| (0..n).for_each(|c| out[at][c] = Self::float_at(raw, self.component, self.normalized, c)));
+        }
         Ok(())
     }
 

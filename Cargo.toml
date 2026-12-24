@@ -3,13 +3,13 @@ resolver = "3"
 
 [package]
 name = "inlay"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/tonewright/inlay"
 readme = "README.md"
-include = ["src/**/*.rs", "tests/**/*.rs", "README.md", "LICENSE", "Cargo.toml", "Cargo.lock", "docs/*.md", "examples/*.rs", "benches/*.rs"]
+include = ["src/**/*.rs", "tests/**/*.rs", "/README.md", "/LICENSE", "/Cargo.toml", "/Cargo.lock", "docs/*.md", "examples/*.rs", "benches/**/*.rs"]
 publish = false
 description = "GLB 2.0 binary geometry, custom attributes and checked position editing"
 
@@ -18,12 +18,20 @@ serde = { version = "1", features = ["derive"] }
 bytemuck = { version = "1.25", features = ["min_const_generics"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+[dev-dependencies]
+allocation-counter = "=0.8.1"
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"
+
+[[bench]]
+name = "allocations"
+harness = false
 
 [[bench]]
 name = "geometry"

@@ -138,14 +138,9 @@ pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
     Ok(20..20+len)
 }
 
-/// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.
-pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
+pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
     let json = json_chunk(data)?;
     let at = json.end;
-    let document: Value = serde_json::from_slice(&data[json]).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
-    if document["asset"]["version"] != "2.0" {
-        return Err(ReadError::Unsupported("asset version other than 2.0".into()));
-    }
     let bin = if data.len() == at { &[][..] } else {
         let tail = &data[at..];
         let len = word(tail, 0)?;
@@ -154,6 +149,16 @@ pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
         }
         &tail[8..]
     };
+    Ok((&data[json], bin))
+}
+
+/// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.
+pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
+    let (json, bin) = parts(data)?;
+    let document: Value = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
+    if document["asset"]["version"] != "2.0" {
+        return Err(ReadError::Unsupported("asset version other than 2.0".into()));
+    }
     match document.get("buffers") {
         None if bin.is_empty() => (),
         Some(buffers) if buffers.as_array().is_some_and(|b| b.len() == 1) && buffers[0].get("uri").is_none() => {

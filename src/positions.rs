@@ -123,6 +123,37 @@ pub fn bounds(points: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3])> {
     Ok((low, high))
 }
 
+pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Accessor<'a>>) -> Result<Vec<[f32; 3]>> {
+    let checked = |i| {
+        let a = get(i)?;
+        if !a.has_base() || a.is_sparse() || a.component_type() != 5126 || a.width() != 3 {
+            return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
+        }
+        if !a.aligned || !a.stride().is_multiple_of(4) {
+            return Err(ReadError::Malformed("misaligned positions".into()));
+        }
+        Ok(a)
+    };
+    if count == 1 { return collect(&[checked(0)?]); }
+    let accessors = (0..count).map(checked).collect::<Result<Vec<_>>>()?;
+    collect(&accessors)
+}
+
+fn collect(accessors: &[crate::Accessor<'_>]) -> Result<Vec<[f32; 3]>> {
+    let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count()));
+    crate::budget(total, 12, crate::DEFAULT_DECODE_BYTES)?;
+    let mut out = vec![[0.; 3]; total];
+    let mut at = 0;
+    for a in accessors {
+        a.floats(0..a.count(), &mut out[at..at + a.count()])?;
+        at += a.count();
+    }
+    if !out.iter().flatten().all(|v| v.is_finite()) {
+        return Err(ReadError::Malformed("nonfinite positions".into()));
+    }
+    Ok(out)
+}
+
 impl<'a> Parsed<'a> {
     fn position_spans(&self, mesh: usize) -> Result<Vec<Span>> {
         let primitives = self.document["meshes"][mesh]["primitives"].as_array().filter(|p| !p.is_empty())
@@ -135,19 +166,9 @@ impl<'a> Parsed<'a> {
 
     /// Dense, finite XYZ values in mesh-local units, in primitive order.
     pub fn positions(&self, mesh: usize) -> Result<Vec<[f32; 3]>> {
-        let spans = self.position_spans(mesh)?;
-        let total = spans.iter().fold(0usize, |n,s| n.saturating_add(s.count));
-        crate::budget(total, 12, crate::DEFAULT_DECODE_BYTES)?;
-        let mut out = vec![[0.0; 3];total];
-        let mut at = 0;
-        for s in spans {
-            self.accessor(s.accessor)?.floats(0..s.count, &mut out[at..at+s.count])?;
-            at += s.count;
-        }
-        if !out.iter().flatten().all(|v| v.is_finite()) {
-            return Err(ReadError::Malformed("nonfinite positions".into()));
-        }
-        Ok(out)
+        let count = self.document["meshes"][mesh]["primitives"].as_array().filter(|p| !p.is_empty())
+            .ok_or_else(|| ReadError::Malformed("missing mesh or primitives".into()))?.len();
+        decode(count, |i| self.attribute(mesh, i, "POSITION"))
     }
 
     /// Reject edits to shared storage, encoded geometry or data referenced by unhandled extensions.

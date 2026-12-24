@@ -43,8 +43,18 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 2
       - run: rustup component add llvm-tools-preview
       - run: python3 tools/coverage.py
+        env:
+          COVERAGE_BASE: HEAD^
+      - uses: actions/upload-artifact@v4
+        with:
+          name: line-coverage
+          path: |
+            target/coverage/summary.json
+            target/coverage/lines.lcov
+            target/coverage/changed.json
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -56,9 +66,47 @@ jobs:
         env:
           INLAY_CASES: 10000
         run: cargo test --locked --release -p inlay --test generated
-      - name: Record synthetic benchmark medians
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: cargo bench --locked --bench geometry
+  measurements:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Measure latency, throughput and peak heap on synthetic inputs
+        shell: bash
+        run: |
+          mkdir -p target/metrics
+          rustc -vV > target/metrics/environment.txt
+          lscpu >> target/metrics/environment.txt
+          cargo bench --locked --bench geometry | tee target/metrics/timings.txt
+          cargo bench --locked --bench allocations | tee target/metrics/heap.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: geometry-metrics
+          path: target/metrics
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: cargo check --locked --manifest-path fuzz/Cargo.toml
+      - run: cargo run --locked --example triangle -- target/seeds
+      - run: rustup toolchain install nightly-2026-10-05 --profile minimal
+      - run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Exercise round-trip invariants with libFuzzer
+        env:
+          SECONDS_TO_RUN: ${{ github.event_name == 'schedule' && '180' || '20' }}
+        run: cargo +nightly-2026-10-05 fuzz run roundtrip target/seeds -- -max_total_time="$SECONDS_TO_RUN" -max_len=65536 -timeout=10
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failing-inputs
+          path: fuzz/artifacts
+          if-no-files-found: ignore
 
   dependencies:
     runs-on: ubuntu-24.04
@@ -69,4 +117,8 @@ jobs:
           persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
+          command: check licenses advisories sources bans
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --manifest-path fuzz/Cargo.toml --locked
           command: check licenses advisories sources bans

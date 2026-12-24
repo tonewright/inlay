@@ -1,11 +1,12 @@
 # Measuring GLB operations
 
-**Status — record · 2026-12-24.** This guide describes the 0.2 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
+**Status — record · 2026-12-24.** This guide describes the 0.3 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
 
 ## Choose an output path
 
 | API | Main memory cost |
 | --- | --- |
+| `GeometryReader::of` | Compact geometry tables and a borrowed BIN. Single-primitive position reads allocate only their returned coordinates. |
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
@@ -23,7 +24,31 @@
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
 4. Record machine load, revision, toolchain and input sizes for comparisons. Host profiling should also compare peak working set and hashes for the complete operation.
 
-## Windows consumer observations
+## Differential measurements in 0.3
+
+See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.
+
+The geometry harness also compares Inlay with the gltf-rs `gltf` crate pinned to 1.4.1. Each pair checks
+output equality first. The harness alternates the order over 15 batches of at least 5 ms, then reports median
+microseconds and the ratio of gltf-rs time to Inlay time. A ratio above one means Inlay took less time.
+The 128-primitive case measures table and small-primitive overhead. Record sizes for the other three cases
+are 12, 12 and 32 bytes respectively.
+
+- **Index and read** compares `GeometryReader` against `Glb::from_slice` plus a typed `Document` without
+  validation. Both borrow the binary input and return all positions. The indexed projection skips unrelated
+  JSON. Full editable parsing and full geometry validation are separate workloads.
+- **Read** starts with both documents already indexed. Indices include range checks in Inlay. The morph
+  benchmark expands the same sparse accessor into a flat float32 vector in each implementation.
+- **Assemble** gives both writers the same pre-encoded JSON and BIN blocks. Expect memory-copy costs to
+  dominate. This comparison excludes mesh generation and JSON serialization.
+
+Run `cargo bench --locked --bench allocations` separately. It counts current-thread heap requests, total
+requested bytes and peak live bytes during each operation, excluding prepared inputs. These values differ
+from process working set. The large edit cases require a lower peak for direct than owned output and less
+than one output file of heap for streaming. CI saves the two reports, CPU and compiler information in
+`geometry-metrics` for each run. Shared runner timings are observations, with no speed threshold.
+
+## Windows consumer observations from 0.2
 
 An isolated release comparison against `320d2bd` used two local inputs of 22.36 and 30.15 MB.
 In each of 15 batches the order rotated and alternated. Timings are medians in milliseconds.

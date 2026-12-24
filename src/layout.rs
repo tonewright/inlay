@@ -1,0 +1,177 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Physical layout shared by editable and read-only documents.
+
+use std::ops::Range;
+use serde::{Deserialize, Deserializer, de::{Visitor, MapAccess, value::MapAccessDeserializer}};
+use serde_json::Value;
+use crate::ReadError;
+
+pub(crate) fn number(v: &Value, what: &str) -> Result<usize> {
+    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} is not a number")))
+}
+
+pub(crate) fn byte_field(value: &Value, key: &str) -> Result<usize> {
+    value.get(key).map_or(Ok(0), |v| number(v, key))
+}
+
+type Result<T> = std::result::Result<T, ReadError>;
+
+// Absent optional fields use their defaults. Explicit null is invalid for these numeric records.
+pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+// Derived structs also accept positional sequences. glTF records must be JSON objects.
+pub(crate) struct Object<T>(pub T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Record<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Record<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("a glTF object") }
+            fn visit_map<A: MapAccess<'de>>(self, a: A) -> std::result::Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(a)).map(Object)
+            }
+        }
+        d.deserialize_map(Record(std::marker::PhantomData))
+    }
+}
+
+impl<T> std::ops::Deref for Object<T> {
+    type Target = T;
+    fn deref(&self) -> &T { &self.0 }
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct View {
+    buffer: usize,
+    #[serde(default)]
+    byte_offset: usize,
+    byte_length: usize,
+    #[serde(default, deserialize_with = "present")]
+    byte_stride: Option<usize>,
+}
+
+pub(crate) trait Views {
+    fn layout(&self, index: usize, room: usize) -> Result<(View, usize)>;
+}
+
+impl Views for Value {
+    fn layout(&self, index: usize, room: usize) -> Result<(View, usize)> {
+        let v = self["bufferViews"].get(index).ok_or_else(|| ReadError::Malformed(format!("buffer view {index}")))?;
+        let view = View {
+            buffer: byte_field(v, "buffer")?,
+            byte_offset: byte_field(v, "byteOffset")?,
+            byte_length: number(&v["byteLength"], "byteLength")?,
+            byte_stride: v.get("byteStride").map(|v| number(v, "byteStride")).transpose()?,
+        };
+        let declared = match self.get("buffers") {
+            None => room,
+            Some(buffers) => number(&buffers[0]["byteLength"], "buffer length")?.min(room),
+        };
+        Ok((view, declared))
+    }
+}
+
+impl View {
+    fn range(self, view: usize, declared: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize)> {
+        if self.buffer != 0 {
+            return Err(ReadError::Unsupported("a buffer other than the binary chunk".into()));
+        }
+        let start = self.byte_offset;
+        let size = self.byte_length;
+        if self.byte_stride.is_some_and(|s| !(4..=252).contains(&s) || !s.is_multiple_of(4)) {
+            return Err(ReadError::Malformed("invalid byte stride".into()));
+        }
+        if start.checked_add(size).is_none_or(|end| end > declared) || offset.checked_add(length).is_none_or(|end| end > size) {
+            return Err(ReadError::Malformed(format!("buffer view {view} runs past its data")));
+        }
+        Ok((start + offset..start + offset + length, self.byte_stride.unwrap_or(0)))
+    }
+}
+
+pub(crate) fn span(doc: &impl Views, bin: usize, view: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize)> {
+    let (layout, declared) = doc.layout(view, bin)?;
+    layout.range(view, declared, offset, length)
+}
+
+pub(crate) fn laid(doc: &impl Views, bin: usize, view: usize, offset: usize, count: usize, element: usize) -> Result<(Range<usize>, usize)> {
+    let (layout, declared) = doc.layout(view, bin)?;
+    let stride = layout.byte_stride.unwrap_or(element);
+    if stride < element {
+        return Err(ReadError::Malformed("stride shorter than element".into()));
+    }
+    let length = match count {
+        0 => Some(0),
+        n => stride.checked_mul(n - 1).and_then(|l| l.checked_add(element)),
+    }.ok_or_else(|| ReadError::Malformed(format!("buffer view {view} runs past its data")))?;
+    Ok((layout.range(view, declared, offset, length)?.0, stride))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Descriptor {
+    pub count: usize,
+    #[serde(rename = "type", deserialize_with = "width")]
+    pub width: usize,
+    pub component_type: u64,
+    #[serde(default)]
+    pub normalized: bool,
+    #[serde(default, deserialize_with = "present")]
+    pub buffer_view: Option<usize>,
+    #[serde(default, deserialize_with = "present")]
+    pub byte_offset: Option<usize>,
+    #[serde(default, deserialize_with = "present")]
+    pub sparse: Option<Object<Overlay>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Overlay {
+    pub count: usize,
+    pub indices: Object<Ids>,
+    pub values: Object<Values>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Ids {
+    pub component_type: u64,
+    pub buffer_view: usize,
+    #[serde(default)]
+    pub byte_offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Values {
+    pub buffer_view: usize,
+    #[serde(default)]
+    pub byte_offset: usize,
+}
+
+pub(crate) fn width_of(kind: &str) -> Result<usize> {
+    Ok(match kind {
+        "SCALAR" => 1,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        "MAT4" => 16,
+        other => return Err(ReadError::Malformed(format!("accessor type {other}"))),
+    })
+}
+
+fn width<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
+    struct Width;
+    impl Visitor<'_> for Width {
+        type Value = usize;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("an accessor type") }
+        fn visit_str<E: serde::de::Error>(self, kind: &str) -> std::result::Result<usize, E> {
+            width_of(kind).map_err(E::custom)
+        }
+    }
+    d.deserialize_str(Width)
+}

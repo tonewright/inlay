@@ -228,3 +228,39 @@ fn appending_to_borrowed_storage_keeps_the_original_prefix_and_missing_defaults(
     assert_eq!(bytes, p.to_bytes().unwrap());
     assert_eq!(Parsed::validated(&bytes).unwrap().target_names(0).unwrap().unwrap(), ["A", "B"]);
 }
+
+#[test]
+fn indexed_readers_agree_on_geometry_and_refuse_invalid_records() {
+    use inlay::GeometryReader;
+    let bytes = triangle().to_bytes().unwrap();
+    let fast = GeometryReader::of(&bytes).unwrap();
+    assert_eq!(fast.mesh_names().collect::<Vec<_>>(), [Some("Panel")]);
+    assert_eq!(fast.triangle_indices(0,0).unwrap(), [0,1,2]);
+    assert!(fast.attribute(0,0,"TEXCOORD_0").is_err());
+    assert!(fast.morph_positions(0,0,0).is_err());
+    assert!(fast.positions(9).is_err());
+    for (path, bad) in [
+        ("/accessors/0", json!([3,"VEC3",5126,false,0])),
+        ("/accessors/0/bufferView", json!(null)),
+        ("/accessors/0/type", json!("VEC2")),
+        ("/accessors/0/componentType", json!(5123)),
+        ("/bufferViews/0", json!([0,0,36])),
+    ] {
+        let mut p = triangle();
+        *p.document_mut().pointer_mut(path).unwrap() = bad;
+        let bytes = p.to_bytes().unwrap();
+        assert!(p.positions(0).is_err(), "{path}");
+        assert!(GeometryReader::of(&bytes).and_then(|r| r.positions(0)).is_err(), "{path}");
+    }
+    let mut p = triangle();
+    p.document_mut()["accessors"][0]["byteOffset"] = json!(1);
+    p.document_mut()["bufferViews"][0]["byteLength"] = json!(37);
+    let bytes = p.to_bytes().unwrap();
+    assert!(GeometryReader::of(&bytes).unwrap().positions(0).is_err());
+    assert!(p.positions(0).is_err());
+    let mut p = triangle();
+    p.document_mut()["meshes"][0]["primitives"][0]["mode"] = json!(null);
+    let bytes = p.to_bytes().unwrap();
+    assert!(p.triangle_indices(0,0).is_err());
+    assert!(GeometryReader::of(&bytes).and_then(|r| r.triangle_indices(0,0)).is_err());
+}

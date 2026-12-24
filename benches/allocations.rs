@@ -1,0 +1,42 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Isolate allocator instrumentation from the latency benchmark.
+use std::hint::black_box;
+use inlay::{GeometryReader, Metadata, Parsed};
+mod fixtures;
+
+fn measure<T>(name: &str, f: impl Fn() -> T) -> u64 {
+    drop(black_box(f()));
+    let m = allocation_counter::measure(|| drop(black_box(f())));
+    println!("{name:22} {:8} {:12} {:12}", m.count_total, m.bytes_total, m.bytes_max);
+    m.bytes_max
+}
+
+fn main() {
+    let many = fixtures::primitives(128);
+    println!("128 primitives, {} bytes", many.len());
+    println!("                       requests  total bytes   peak bytes");
+    measure("index + positions", || GeometryReader::of(&many).unwrap().positions(0).unwrap());
+    for (n, stride) in [(300,3), (60_000,3), (60_000,8)] {
+        let data = fixtures::sample(n, stride);
+        let parse = || Parsed::of(&data).unwrap();
+        let reader = GeometryReader::of(&data).unwrap();
+        let mut points = reader.positions(0).unwrap();
+        points[1][0] = 4.;
+        println!("{n} vertices, {} byte stride, {} bytes", stride * 4, data.len());
+        println!("                       requests  total bytes   peak bytes");
+        measure("metadata", || Metadata::of(&data).unwrap());
+        measure("geometry index", || GeometryReader::of(&data).unwrap());
+        measure("editable JSON", parse);
+        measure("validate", || Parsed::validated(&data).unwrap());
+        measure("positions", || reader.positions(0).unwrap());
+        measure("sparse to dense", || reader.accessor(2).unwrap().values().unwrap());
+        let owned = measure("owned edit", || parse().with_positions(0,&points).unwrap().to_bytes().unwrap());
+        let direct = measure("direct edit", || parse().positions_to_bytes(0,&points).unwrap());
+        let streamed = measure("stream edit", || parse().write_positions(0,&points,&mut std::io::sink()).unwrap());
+        if n >= 60_000 {
+            assert!(streamed < data.len() as u64 && direct < owned);
+        }
+    }
+}

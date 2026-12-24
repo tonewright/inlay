@@ -51,6 +51,9 @@ fn round_trip_is_exact_even_for_noncanonical_json() {
 fn edits_preserve_custom_lanes_identity_morphs_and_the_other_primitive() {
     let file = make().to_bytes().unwrap();
     let p = Parsed::of(&file).unwrap();
+    let fast = inlay::GeometryReader::of(&file).unwrap();
+    assert_eq!(fast.positions(0).unwrap(), p.positions(0).unwrap());
+    assert_eq!(fast.attribute(0,1,"_ID").unwrap().values().unwrap(), [33.,2.,1.]);
     let before = p.bin().whole().into_owned();
     let mut points = p.positions(0).unwrap();
     assert_eq!(points.len(),6);
