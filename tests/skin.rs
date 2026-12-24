@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Editing skin palettes and inspecting triangle streams.
+use inlay::{Parsed, InfluenceSet, Limits, Bin};
+use serde_json::{Value, json};
+
+const ID: [f32; 16] = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
+
+fn model(n: usize, wide: bool) -> Vec<u8> {
+    let mut nodes = vec![json!({"mesh":0,"skin":0}), json!({"children":(2..=n+1).collect::<Vec<_>>()})];
+    nodes.resize(n+2, json!({}));
+    let mut bin = vec![0; 36];
+    let step = if wide { 28 } else { 24 };
+    for _ in 0..3 {
+        bin.extend(vec![0; step-20]);
+        bin.extend([1f32, 0., 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+        bin.extend(42f32.to_le_bytes());
+    }
+    let doc = json!({"asset":{"version":"2.0"},"nodes":nodes, "extras":{"user":42},
+        "skins":[{"skeleton":1, "joints":(1..=n).collect::<Vec<_>>()}],
+        "buffers":[{"byteLength":bin.len()}],
+        "bufferViews":[{"buffer":0, "byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteStride":step,"byteLength":step*3}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+            {"bufferView":1,"componentType":if wide {5123} else {5121},"count":3,"type":"VEC4"},
+            {"bufferView":1,"byteOffset":step-20,"componentType":5126,"count":3,"type":"VEC4"},
+            {"bufferView":1,"byteOffset":step-4,"componentType":5126,"count":3,"type":"SCALAR"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,"_TAG":3}}]}]});
+    inlay::glb::Frame::new(&doc.to_string(), &bin).unwrap().to_vec()
+}
+
+fn rows(id: u16) -> InfluenceSet {
+    InfluenceSet { joints: vec![[id,0,0,0];3], weights: vec![[1.,0.,0.,0.];3] }
+}
+
+#[test]
+fn explicit_and_implicit_binds_stay_in_palette_order() {
+    let bytes = model(1, false);
+    let mut p = Parsed::validated(&bytes).unwrap();
+    let mut moved = ID;
+    moved[12] = 3.5;
+    p.append_joints(0, &[(2,moved)]).unwrap();
+    p.replace_influences(0,0,0,&[rows(1)]).unwrap();
+    let output = p.to_bytes().unwrap();
+    let mut q = Parsed::validated(&output).unwrap();
+    assert_eq!(q.inverse_bind_matrices(0).unwrap().unwrap(), [ID,moved]);
+    assert_eq!(q.influence_set(0,0,0,2).unwrap(), rows(1));
+    assert_eq!(q.attribute_f32::<1>(0,0,"_TAG").unwrap(), [[42.];3]);
+    q.document_mut()["nodes"].as_array_mut().unwrap().push(json!({}));
+    q.document_mut()["nodes"][1]["children"] = json!([2,3]);
+    q.append_joints(0, &[(3,ID)]).unwrap();
+    assert_eq!(q.inverse_bind_matrices(0).unwrap().unwrap(), [ID,moved,ID]);
+}
+
+#[test]
+fn narrow_overflow_never_retargets_bone_zero() {
+    for wide in [false,true] {
+        let bytes = model(256, wide);
+        let mut p = Parsed::validated(&bytes).unwrap();
+        let pointer = p.bin().at(0..36).unwrap().as_ptr();
+        p.replace_influences(0,0,0,&[rows(0)]).unwrap();
+        assert_eq!(pointer, p.bin().at(0..36).unwrap().as_ptr());
+        p.append_joints(0,&[(257,ID)]).unwrap();
+        assert!(p.inverse_bind_matrices(0).unwrap().is_none());
+        let before = p.to_bytes().unwrap();
+        let edit = p.replace_influences(0,0,0,&[rows(256)]);
+        if wide {
+            edit.unwrap();
+            let output = p.to_bytes().unwrap();
+            let q = Parsed::validated(&output).unwrap();
+            assert_eq!(q.influence_set(0,0,0,257).unwrap(), rows(256));
+        } else {
+            assert!(edit.is_err());
+            assert_eq!(p.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn invalid_edits_do_not_mutate_storage() {
+    let bytes = model(1,false);
+    let mut p = Parsed::of(&bytes).unwrap();
+    for additions in [vec![(0,ID)], vec![(2,ID),(2,ID)], vec![(3,ID)], vec![(2,[f32::NAN;16])]] {
+        assert!(p.append_joints(0,&additions).is_err());
+    }
+    let mut bad = rows(0);
+    bad.weights[2][1] = f32::NAN;
+    assert!(p.replace_influences(0,0,0,&[bad]).is_err());
+    let mut few = rows(0);
+    few.weights.pop();
+    assert!(p.replace_influences(0,0,0,&[few]).is_err());
+    assert!(p.replace_influences(0,0,0,&[]).is_err());
+    assert!(p.replace_influences(0,0,1,&[rows(0)]).is_err());
+    assert_eq!(p.to_bytes().unwrap(),bytes);
+    for (path,v) in [("/accessors/1/type",json!("VEC3")),("/accessors/2/byteOffset",json!(0)),
+        ("/accessors/2/componentType",json!(5123)),("/accessors/1/count",json!(2))] {
+        let mut p = Parsed::of(&bytes).unwrap();
+        *p.document_mut().pointer_mut(path).unwrap() = v;
+        assert!(p.replace_influences(0,0,0,&[rows(0)]).is_err());
+    }
+}
+
+#[test]
+fn prefix_and_triangles_keep_caller_limits() {
+    let bytes = model(1,false);
+    let n = inlay::json_prefix_len(&bytes[..20],1<<20).unwrap();
+    let mut cursor = &bytes[..];
+    let doc: Value = inlay::read_json(&mut cursor,n-20).unwrap();
+    assert_eq!(cursor, &bytes[n..]);
+    assert_eq!(doc["extras"]["user"],42);
+    assert_eq!(inlay::prefix_json::<Value>(&bytes[..n],n).unwrap(),doc);
+    assert!(inlay::prefix_json::<Value>(&bytes[..n-1],n).is_err());
+    assert!(inlay::read_json::<Value>(&bytes[..],n-21).is_err());
+    let p = Parsed::of_with_limits(&bytes,Limits { decoded_bytes: 8, ..Limits::default() }).unwrap();
+    let triangle = p.triangles(0).unwrap().remove(0);
+    assert!(triangle.corner_vertices().is_err());
+    assert!(triangle.attribute("_TAG").unwrap().unwrap().values().is_err());
+    let mut p = Parsed::of(&bytes).unwrap();
+    let t = p.triangles(0).unwrap().remove(0);
+    assert_eq!(t.corner_vertices().unwrap(),[0,1,2]);
+    assert_eq!(t.custom().collect::<Vec<_>>(),[("_TAG",3)]);
+    assert_eq!(t.sets("JOINTS_",8).unwrap().len(),1);
+    assert_eq!(t.attributes(None).unwrap().count(),4);
+    let mut copy = Bin::default();
+    let mut views = std::collections::HashMap::new();
+    for id in [1,2,3] { copy.copy_accessor(p.document(),p.bin(),id,&mut views).unwrap(); }
+    assert_eq!(copy.views().len(),1);
+    assert!(copy.set_stride(0,32).is_err());
+    p.document_mut()["meshes"][0]["primitives"][0]["indices"] = json!("broken");
+    assert!(p.triangles(0).is_err());
+}
+
+#[test]
+fn packed_sets_are_checked_together_before_any_write() {
+    let source = model(2,false);
+    let mut doc = Parsed::of(&source).unwrap().document().clone();
+    let mut b = Bin::default();
+    let pos = b.floats(inlay::Dimensions::Vec3,3, |_| {}).unwrap();
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("POSITION".into(),json!(pos));
+    b.influences(&mut attrs,&[0;24], &[1.,0.,0.,0.,0.,0.,0.,0.].repeat(3),8,inlay::bin::JointWidth::Narrowest).unwrap();
+    doc["meshes"][0]["primitives"][0]["attributes"] = json!(attrs);
+    doc["bufferViews"] = json!(b.views());
+    doc["accessors"] = json!(b.accessors());
+    doc["buffers"][0]["byteLength"] = json!(b.byte_length());
+    let mut p = Parsed::built(std::borrow::Cow::Owned(doc), b.into_pieces());
+    let before = p.to_bytes().unwrap();
+    assert!(p.replace_influences(0,0,0,&[rows(1),rows(2)]).is_err());
+    assert_eq!(p.to_bytes().unwrap(),before);
+    let mut first = rows(1);
+    let mut second = rows(0);
+    first.weights.fill([0.75,0.,0.,0.]);
+    second.weights.fill([0.25,0.,0.,0.]);
+    p.replace_influences(0,0,0,&[first,second]).unwrap();
+    assert_eq!(p.influence_set(0,0,1,2).unwrap().weights[2][0],0.25);
+    assert_eq!(p.influence_set(0,0,0,2).unwrap().joints[1][0],1);
+    p.document_mut()["meshes"][0]["primitives"][0]["attributes"]["_ALIAS"] = json!(1);
+    assert!(matches!(p.replace_influences(0,0,0,&[rows(0),rows(0)]),Err(inlay::ReadError::Unsupported(_))));
+}
+
+#[test]
+fn legacy_sparse_morphs_need_an_explicit_opt_in() {
+    let mut b = Bin::default();
+    let pos = b.floats(inlay::Dimensions::Vec3, 3, |_| {}).unwrap();
+    let target = b.morph(3, &[(0,[1.;3]), (2,[2.;3])]).unwrap();
+    let doc = json!({"bufferViews":b.views(),"accessors":b.accessors(),
+        "meshes":[{"primitives":[{"attributes":{"POSITION":pos},"targets":[{"POSITION":target}]}]}]});
+    let mut bin: Vec<u8> = b.pieces().flatten().copied().collect();
+    bin[36..44].rotate_left(4);
+    let mesh = &doc["meshes"][0];
+    assert!(inlay::triangles::primitives(&doc,&bin,mesh).is_err());
+    let p = inlay::triangles::legacy_primitives(&doc,&bin,mesh).unwrap().remove(0);
+    assert_eq!(p.attributes(Some(0)).unwrap().next(),Some(("POSITION",target)));
+    let mut out = [[0.;3];2];
+    p.targets[0].moved.floats(0..2,&mut out).unwrap();
+    assert_eq!(out,[[2.;3],[0.;3]]);
+    bin[36..44].fill(0);
+    assert!(inlay::triangles::legacy_primitives(&doc,&bin,mesh).is_err());
+}

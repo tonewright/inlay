@@ -2,6 +2,34 @@
 
 **Status — record · 2026-12-24.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
 
+## Version 0.6
+
+The paired Windows harness on an i9-13900KF with Rust 1.95 compared Inlay and gltf-rs 1.4.1.
+[The README](../README.md#benchmarks-against-gltf-rs) shows the 60,000-vertex strided case.
+For a separate 1,920,724-byte skinned input the same release harness measured the following.
+Peak heap includes all live allocations inside the operation. Inputs and the caller's edit rows are excluded.
+
+| Operation | Median µs | Peak bytes |
+| --- | ---: | ---: |
+| Decode JSON prefix into Value | 8.80 | 11,233 |
+| Inspect triangle descriptors on an open model | 0.43 | 376 |
+| Read one influence set | 507.19 | 1,440,062 |
+| Parse and apply identical rows | 226.90 | 11,361 |
+| Parse and change the first joint | 731.76 | 1,931,337 |
+| Parse and append a joint with an explicit bind | 11.42 | 13,483 |
+
+Both 0.5 and 0.6 used 99,587 peak bytes for the 128-primitive geometry index plus positions and
+96,368 for the large strided stream. A no-op weight edit compares existing storage and retains the
+borrowed BIN. A changed edit copies borrowed bytes once. These numbers include neither I/O nor
+host name resolution. Expect run-to-run variance on a shared machine, especially for fresh allocations.
+
+A separate release executable linked both 0.5 (`9e852fa`) and 0.6. For each of three runs it alternated
+versions over 31 batches of at least 6 ms per operation on identical 60,000-vertex fixtures.
+Median within-run changes in time ranged from −1.8% to +3.3% over 23 comparisons. Packed and strided
+streaming changed by −1.1% and less than 0.1% respectively. The largest increases were skin reads
+(+3.3%) and assembly into reused storage on the packed fixture (+3.2%). These results describe the
+shared machine under load and do not establish that either release is faster on every workload.
+
 ## Version 0.5
 
 The Windows run on an Intel Core i9-13900KF used the same compiler, alternating batches and fixtures

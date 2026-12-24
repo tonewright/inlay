@@ -2,7 +2,7 @@
 
 **Status — built · 2026-12-24.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
 
-Inlay changes vertex positions while preserving vertex order, custom data, skin weights and morph deltas.
+Inlay edits positions, joint palettes and skin weights while preserving vertex order and unrelated attributes.
 It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
 
 ## Start here
@@ -19,24 +19,25 @@ Use `cargo run --locked --example triangle -- target/triangle` to inspect three 
 | Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
 | Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
 
-Version 0.5 changes builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
+Version 0.6 adds [skin edits and primitive inspection](docs/SKIN.md). The 0.5 API remains available.
+For projects on 0.4, version 0.5 changed builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
 and [changelog](CHANGELOG.md) before updating. For files from other authors, bound input length and use
 `Parsed::of_with_limits` followed by `validate`. A full glTF schema check is separate.
 
 ## Benchmarks against gltf-rs
 
-The recorded comparison uses Inlay 0.5 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
+The recorded comparison uses Inlay 0.6 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
 Times are median microseconds over 15 alternating batches on Windows with Rust 1.95. Lower is faster.
 
 | Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
 | --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 6.47 | 15.65 | 2.42× |
-| Open and read positions | 173.29 | 471.18 | 2.72× |
-| Read positions from an existing index | 160.64 | 459.71 | 2.86× |
-| Read triangle indices | 48.87 | 197.48 | 4.04× |
-| Expand a sparse morph | 65.19 | 367.43 | 5.64× |
-| Assemble a GLB in a new vector | 528.71 | 540.12 | 1.02× |
-| Assemble into a reused vector | 146.47 | 146.06 | 1.00× |
+| Parse editable JSON and rename a mesh | 7.46 | 17.01 | 2.28× |
+| Open and read positions | 244.30 | 566.12 | 2.32× |
+| Read positions from an existing index | 251.09 | 536.43 | 2.14× |
+| Read triangle indices | 51.62 | 218.32 | 4.23× |
+| Expand a sparse morph | 129.52 | 446.28 | 3.45× |
+| Assemble a GLB in a new vector | 1052.34 | 1039.66 | 0.99× |
+| Assemble into a reused vector | 175.20 | 183.30 | 1.05× |
 
 The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
 `GeometryReader`. Both writers receive identical encoded chunks. Assembly was close across runs.

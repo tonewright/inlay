@@ -36,3 +36,16 @@ pub fn primitives(count: usize) -> Vec<u8> {
         "accessors":b.accessors(),"bufferViews":b.views(),"meshes":[{"primitives":primitives}]});
     Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap()
 }
+
+pub fn skin(n: usize) -> Vec<u8> {
+    let mut b = Bin::default();
+    let pos = b.floats(Dimensions::Vec3,n, |_| {}).unwrap();
+    b.bound(pos, &[0.;3], &[0.;3]).unwrap();
+    let mut attributes = serde_json::Map::new();
+    attributes.insert("POSITION".into(),json!(pos));
+    b.influences(&mut attributes, &vec![0; n*4], &[1f32,0.,0.,0.].repeat(n), 4, inlay::bin::JointWidth::Narrowest).unwrap();
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
+        "accessors":b.accessors(), "bufferViews":b.views(), "nodes":[{"mesh":0,"skin":0},{"children":[2,3]}, {}, {}],
+        "skins":[{"joints":[1,2]}],"meshes":[{"primitives":[{"attributes":attributes}]}]});
+    Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap()
+}

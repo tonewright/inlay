@@ -25,6 +25,28 @@ fn bench<T>(name: &str, bytes: usize, f: impl Fn() -> T) {
 }
 
 fn main() {
+    let file = fixtures::skin(60_000);
+    let parsed = Parsed::validated(&file).unwrap();
+    let mut rows = parsed.influence_set(0,0,0,2).unwrap();
+    let edit = |rows: &inlay::InfluenceSet| {
+        let mut p = Parsed::of(&file).unwrap();
+        p.replace_influences(0,0,0,std::slice::from_ref(rows)).unwrap();
+        p
+    };
+    println!("60000 skinned vertices, {} bytes", file.len());
+    bench("JSON prefix", inlay::json_chunk(&file).unwrap().len(), || inlay::prefix_json::<serde_json::Value>(&file, 1 << 20).unwrap());
+    bench("triangle inspection", inlay::json_chunk(&file).unwrap().len(), || parsed.triangles(0).unwrap());
+    bench("skin read", file.len(), || parsed.influence_set(0,0,0,2).unwrap());
+    bench("parse + skin no-op", file.len(), || edit(&rows));
+    rows.joints[0][0] = 1;
+    assert_eq!(edit(&rows).influence_set(0,0,0,2).unwrap(),rows);
+    bench("parse + skin change", file.len(), || edit(&rows));
+    bench("parse + add joint", inlay::json_chunk(&file).unwrap().len(), || {
+        let mut p = Parsed::of(&file).unwrap();
+        p.append_joints(0, &[(3,[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,1.,0.,0.,1.])]).unwrap();
+        p
+    });
+
     let many = fixtures::primitives(128);
     println!("128 primitives, {} bytes", many.len());
     compare_editable(&many);

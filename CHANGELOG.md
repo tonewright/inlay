@@ -2,6 +2,13 @@
 
 **Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
 
+## 0.6.0
+
+- Edit packed and interleaved skin streams, reject narrowing overflow and append joints in batches while preserving implicit identity matrices. [Skin guide](docs/SKIN.md)
+- Inspect triangle semantics, optional numbered attributes and implicit corner order. Reject malformed references. Unordered morph input needs an explicit compatibility call.
+- Read a bounded JSON prefix without the binary payload and copy existing accessors with shared views.
+- Preserve the 0.5 position API. Node inspection now rejects cycles. Both feature configurations expose the new APIs.
+
 ## 0.5.0
 
 - Use `Limits` to cap input JSON, numeric results and validation work. Check `Accessor::try_moved` for explicit budget failures.

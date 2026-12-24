@@ -8,6 +8,7 @@
 | Construct views, accessors, skin streams and morphs | Inlay · `bin` |
 | Index read-only geometry and resolve shared storage ranges | Inlay · `reader`, `layout` |
 | Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
+| Inspect triangle attributes, edit weights and append joints | Inlay · [skin and triangle guide](SKIN.md) |
 | Check shared storage, apply positions and compare edits | Inlay · `positions` |
 | Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry` |
 | Inspect names, append sparse position morphs and stream edits | Inlay · `metadata`, `morph`, `parsed`, `positions` |

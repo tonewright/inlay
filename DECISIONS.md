@@ -3,9 +3,10 @@
 **Status — built · 2026-12-24.** Read the relevant contract before changing shared behavior.
 
 - [Boundaries](docs/BOUNDARIES.md) assigns format, authoring and runtime responsibilities and outlines consumer adoption.
+- [Skin edits](docs/SKIN.md) covers palette extension, joint storage widths, triangle inspection and header-only reads.
 - [Format](docs/FORMAT.md) defines supported inputs, vertex identity, alias rejection and byte preservation.
 - [Validation](docs/VALIDATION.md) describes the reader levels, editing workflow and resource limits and builder migration.
-- [Benchmark record](docs/BENCHMARKS.md) records 0.4 and 0.3 comparisons with gltf-rs, a mesh name comparison with ugltf, streaming costs and peak heap.
+- [Benchmark record](docs/BENCHMARKS.md) records versioned comparisons with gltf-rs, a mesh name comparison with ugltf, streaming costs and peak heap.
 - [Performance](docs/PERFORMANCE.md) explains allocations, benchmark methodology and measured results.
 - [Dependencies](docs/DEPENDENCIES.md) records dependency choices and verification.
 - [Provenance](docs/PROVENANCE.md) identifies source revisions, adapted files and licenses.

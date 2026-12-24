@@ -108,6 +108,44 @@ pub(crate) fn index(v: &Value, size: usize, path: &str) -> Result<usize> {
         .ok_or_else(|| invalid(path, format!("invalid index {v} for {size} entries")))
 }
 
+/// Resolve a forest in file order. Reject missing children, multiple parents and cycles.
+pub fn node_parents(nodes: &[Value]) -> Result<Vec<Option<usize>>> {
+    let mut parents = vec![None; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        for c in array(n, "children")? {
+            let j = index(c, nodes.len(), "children")?;
+            if parents[j].replace(i).is_some() { return Err(invalid("/nodes", "multiple parents")); }
+        }
+    }
+    let mut state = vec![0u8; nodes.len()];
+    for i in 0..nodes.len() {
+        let mut at = Some(i);
+        while let Some(j) = at {
+            match state[j] {
+                2 => break,
+                1 => return Err(invalid("/nodes", "cycle in node hierarchy")),
+                _ => state[j] = 1,
+            }
+            at = parents[j];
+        }
+        let mut at = Some(i);
+        while let Some(j) = at {
+            if state[j] == 2 { break; }
+            state[j] = 2;
+            at = parents[j];
+        }
+    }
+    Ok(parents)
+}
+
+/// Resolve the ordered node indices of a skin object against a node count.
+pub fn joint_indices(skin: &Value, nodes: usize, limits: crate::Limits) -> Result<Vec<usize>> {
+    let joints = array(skin, "joints")?;
+    if joints.is_empty() { return Err(invalid("/skins", "missing joints")); }
+    budget(joints.len(), std::mem::size_of::<usize>(), limits.decoded_bytes)?;
+    joints.iter().map(|j| index(j, nodes, "/skins/joints")).collect()
+}
+
 impl Parsed<'_> {
     /// Mesh names in storage order, with None for unnamed meshes.
     pub fn mesh_names(&self) -> Result<Vec<Option<&str>>> {
@@ -115,17 +153,11 @@ impl Parsed<'_> {
             .map(|n| n.as_str().ok_or_else(|| invalid(format!("/meshes/{i}/name"), "invalid name"))).transpose()).collect()
     }
 
-    /// Return nodes in document order with parent indices. Use [Self::validate] to check cycles.
+    /// Return nodes in document order with parent indices. Cycles are rejected.
     pub fn nodes(&self) -> Result<Vec<Node<'_>>> {
         let doc = self.document();
         let nodes = array(doc, "nodes")?;
-        let mut parents = vec![None; nodes.len()];
-        for (i, n) in nodes.iter().enumerate() {
-            for c in array(n, "children")? {
-                let j = index(c, nodes.len(), &format!("/nodes/{i}/children"))?;
-                if parents[j].replace(i).is_some() { return Err(invalid("/nodes", "multiple parents")); }
-            }
-        }
+        let parents = node_parents(nodes)?;
         let meshes = array(doc, "meshes")?.len();
         let skins = array(doc, "skins")?.len();
         nodes.iter().enumerate().map(|(i, n)| {
@@ -154,10 +186,7 @@ impl Parsed<'_> {
     /// Original node indices in skin palette order.
     pub fn skin_joints(&self, skin: usize) -> Result<Vec<usize>> {
         let nodes = array(self.document(), "nodes")?.len();
-        let joints = array(&self.document["skins"][skin], "joints")?;
-        if joints.is_empty() { return Err(invalid("/skins", "missing joints")); }
-        budget(joints.len(), std::mem::size_of::<usize>(), self.limits.decoded_bytes)?;
-        joints.iter().map(|j| index(j, nodes, "/skins/joints")).collect()
+        joint_indices(&self.document["skins"][skin], nodes, self.limits)
     }
 
     /// Primitive layout without loading vertex arrays. A mesh can contain multiple primitives.

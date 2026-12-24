@@ -21,6 +21,18 @@
 
 No native game export, real garment, Blender run, timing result or production dependency switch is claimed.
 
+## Consumer checks in 0.6
+
+On Windows the Overtone migration based on `ef96f8a74` retained the native model hash test. Two local
+Yangyang exports matched the original exporter byte for byte. The original host failed both skin regressions.
+The adapter now preserves implicit identities and rejects joint 256 when the destination is one byte wide.
+The overflow case previously passed structural validation with the wrong bone. Read back the selected joint.
+
+An isolated Cadenza run against a 0.6 candidate matched five saved Changli and Cheongsam GLBs and all
+257 control rows byte for byte. The host retained its mesh selection and replay checks. This covers the
+tested inputs only. An explicit palette extension can change the number of appended matrix blocks.
+A position edit with unchanged extrema may preserve source JSON that the older host rewrote.
+
 ## Independent inputs in 0.5
 
 The [interoperability test](../tests/interoperability.rs) compares names, node references, parent links,

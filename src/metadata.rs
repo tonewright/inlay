@@ -68,17 +68,37 @@ pub struct NodeInfo {
     pub skin: Option<usize>,
 }
 
+/// Number of bytes through the end of the JSON chunk, including the 20-byte header.
+/// Checks framing and the padded JSON budget before a prefix reader requests more bytes.
+pub fn json_prefix_len(header: &[u8], max_json_bytes: usize) -> Result<usize, ReadError> {
+    let (_, len) = crate::parsed::header(header)?;
+    budget(len, 1, max_json_bytes)?;
+    Ok(20 + len)
+}
+
+/// Deserialize any owned JSON projection. Stops before the BIN header and checks
+/// the padded JSON budget before allocating. Does not verify payloads or asset version.
+///
+/// ```
+/// # fn example(bytes: &[u8]) -> Result<(), inlay::ReadError> {
+/// let doc: serde_json::Value = inlay::read_json(bytes, 8 << 20)?;
+/// println!("{}", doc["extras"]);
+/// # Ok(()) }
+/// ```
+pub fn read_json<T: serde::de::DeserializeOwned>(mut reader: impl Read, max_json_bytes: usize) -> Result<T, ReadError> {
+    let mut header = [0; 20];
+    reader.read_exact(&mut header)?;
+    let len = json_prefix_len(&header, max_json_bytes)? - 20;
+    let mut json = vec![0; len];
+    reader.read_exact(&mut json)?;
+    serde_json::from_slice(&json).map_err(|e| ReadError::Malformed(e.to_string()))
+}
+
 impl Metadata {
     /// Read exactly the first 20 bytes and the padded JSON block from a reader.
     /// Check the caller's byte limit before allocating. Leave the BIN header unread.
-    pub fn read(mut reader: impl Read, max_json_bytes: usize) -> Result<Self, ReadError> {
-        let mut header = [0u8; 20];
-        reader.read_exact(&mut header)?;
-        let (_, len) = crate::parsed::header(&header)?;
-        budget(len, 1, max_json_bytes)?;
-        let mut json = vec![0; len];
-        reader.read_exact(&mut json)?;
-        Self::decode(&json)
+    pub fn read(reader: impl Read, max_json_bytes: usize) -> Result<Self, ReadError> {
+        Self::checked(read_json(reader, max_json_bytes)?)
     }
 
     /// Read names from a complete in-memory GLB without copying its JSON or BIN blocks.
@@ -95,9 +115,21 @@ impl Metadata {
 
     fn decode(json: &[u8]) -> Result<Self, ReadError> {
         let result: Self = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(e.to_string()))?;
+        Self::checked(result)
+    }
+
+    fn checked(result: Self) -> Result<Self, ReadError> {
         if result.asset.version != "2.0" {
             return Err(ReadError::Unsupported("asset version other than 2.0".into()));
         }
         Ok(result)
     }
+}
+
+/// Decode a GLB prefix without copying the JSON or requesting a BIN payload.
+/// Use [json_prefix_len] to determine the exact number of bytes to read.
+pub fn prefix_json<'a, T: serde::Deserialize<'a>>(prefix: &'a [u8], max_json_bytes: usize) -> Result<T, ReadError> {
+    let end = json_prefix_len(prefix, max_json_bytes)?;
+    let bytes = prefix.get(20..end).ok_or_else(|| ReadError::Malformed("truncated GLB prefix".into()))?;
+    serde_json::from_slice(bytes).map_err(|e| ReadError::Malformed(e.to_string()))
 }

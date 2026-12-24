@@ -280,12 +280,18 @@ impl<'a> Bin<'a> {
     /// Require finite components in 0..=1 and unit sums within 0.0001 for newly authored data.
     /// Input readers preserve the stored sums so consumers can apply their own acceptance policy.
     pub fn influences(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) -> Result<(), ReadError> {
+        if width == 0 || weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>()-1.0).abs()>0.0001) {
+            return Err(invalid("/attributes", "invalid weights, expected unit sum"));
+        }
+        self.influence_streams(attributes, joints, weights, width, wide)
+    }
+
+    /// Encode paired joint and weight streams for callers applying their own normalization
+    /// policy. Checks component ranges and record lengths. Use [Self::influences] to require unit sums.
+    pub fn influence_streams(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) -> Result<(), ReadError> {
         if width == 0 || !width.is_multiple_of(4) || joints.is_empty() || !joints.len().is_multiple_of(width)
             || joints.len() != weights.len() || weights.iter().any(|v| !(0.0..=1.0).contains(v)) {
             return Err(invalid("/attributes", "invalid influence shape or weight"));
-        }
-        if weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>()-1.0).abs()>0.0001) {
-            return Err(invalid("/attributes", "invalid weights, expected unit sum"));
         }
         let count = joints.len() / width;
         let narrow: Vec<_> = (0..width / 4).map(|set| wide == JointWidth::Narrowest &&
@@ -369,6 +375,29 @@ impl<'a> Bin<'a> {
                 "values": { "bufferView": values },
             },
         }));
+        Ok(self.accessors.len() - 1)
+    }
+
+    /// Borrow an accessor and its views from a source model, retaining sparse references
+    /// and metadata. Start with an empty view map and reuse it only for this builder and source.
+    /// On failure discard the builder because it may contain unused views.
+    pub fn copy_accessor(&mut self, document: &Value, bytes: Chunk<'a>, index: usize,
+        views: &mut std::collections::HashMap<usize, usize>) -> Result<usize, ReadError> {
+        crate::Accessor::of(document, bytes, index)?;
+        let mut a = document["accessors"][index].clone();
+        for path in ["/bufferView", "/sparse/indices/bufferView", "/sparse/values/bufferView"] {
+            if let Some(v) = a.pointer_mut(path) {
+                let old = crate::accessor::number(v, "bufferView")?;
+                let new = match views.entry(old) {
+                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                    std::collections::hash_map::Entry::Vacant(e) => *e.insert(self.copied_view(document, bytes, old)
+                        .ok_or_else(|| invalid(path, "cannot copy view"))?),
+                };
+                *self.attached.get_mut(new).ok_or_else(|| invalid(path, "invalid view map"))? = true;
+                *v = json!(new);
+            }
+        }
+        self.accessors.push(a);
         Ok(self.accessors.len() - 1)
     }
 

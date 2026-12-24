@@ -3,7 +3,7 @@
 
 //! Core geometry validation, independent of authoring conventions and game layouts.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use serde_json::Value;
 use crate::{Accessor, Parsed, ReadError, invalid, accessor::{byte_field, number}};
 
@@ -63,8 +63,7 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
     let nodes = array(d, "nodes")?;
     let skins = array(d, "skins")?;
     let mut palettes = vec![None; array(d, "meshes")?.len()];
-    let mut parent = vec![false; nodes.len()];
-    let mut pending = VecDeque::new();
+    let parent = crate::node_parents(nodes)?;
     for (i, s) in skins.iter().enumerate() {
         let path = format!("/skins/{i}/joints");
         let mut seen = BTreeSet::new();
@@ -83,11 +82,6 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         let path = format!("/nodes/{i}");
         if !n.is_object() { return Err(invalid(path, "expected node object")); }
         crate::scene::transform(n, &path)?;
-        for child in array(n, "children")? {
-            let at = index(child, nodes.len(), &format!("{path}/children"))?;
-            if parent[at] { return Err(invalid(path, "node has multiple parents")); }
-            parent[at] = true;
-        }
         let mesh = n.get("mesh").map(|v| index(v, palettes.len(), &format!("{path}/mesh"))).transpose()?;
         if let Some(s) = n.get("skin") {
             let skin = index(s, skins.len(), &format!("{path}/skin"))?;
@@ -101,19 +95,12 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
             check_defaults(weights, count, &path)?;
         }
     }
-    pending.extend((0..nodes.len()).filter(|&i| !parent[i]));
-    let mut seen = 0;
-    while let Some(i) = pending.pop_front() {
-        seen += 1;
-        for child in array(&nodes[i], "children")? { pending.push_back(number(child, "child")?); }
-    }
-    if seen != nodes.len() { return Err(invalid("/nodes", "cycle in node hierarchy")); }
     let scenes = array(d, "scenes")?;
     if let Some(s) = d.get("scene") { index(s, scenes.len(), "/scene")?; }
     for s in scenes {
         for root in array(s, "nodes")? {
             let i = index(root, nodes.len(), "/scenes/nodes")?;
-            if parent[i] { return Err(invalid("/scenes/nodes", "expected a root node")); }
+            if parent[i].is_some() { return Err(invalid("/scenes/nodes", "expected a root node")); }
         }
     }
     Ok(palettes)

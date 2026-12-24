@@ -14,6 +14,28 @@ fn measure<T>(name: &str, f: impl Fn() -> T) -> u64 {
 }
 
 fn main() {
+    let file = fixtures::skin(60_000);
+    let parsed = Parsed::validated(&file).unwrap();
+    let mut rows = parsed.influence_set(0,0,0,2).unwrap();
+    let edit = |rows: &inlay::InfluenceSet| {
+        let mut p = Parsed::of(&file).unwrap();
+        p.replace_influences(0,0,0,std::slice::from_ref(rows)).unwrap();
+        p
+    };
+    println!("60000 skinned vertices, {} bytes", file.len());
+    measure("JSON prefix", || inlay::prefix_json::<serde_json::Value>(&file, 1 << 20).unwrap());
+    measure("triangle inspection", || parsed.triangles(0).unwrap());
+    measure("skin read", || parsed.influence_set(0,0,0,2).unwrap());
+    measure("parse + skin no-op", || edit(&rows));
+    rows.joints[0][0] = 1;
+    assert_eq!(edit(&rows).influence_set(0,0,0,2).unwrap(),rows);
+    measure("parse + skin change", || edit(&rows));
+    measure("parse + add joint", || {
+        let mut p = Parsed::of(&file).unwrap();
+        p.append_joints(0, &[(3,[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,1.,0.,0.,1.])]).unwrap();
+        p
+    });
+
     let many = fixtures::primitives(128);
     println!("128 primitives, {} bytes", many.len());
     println!("                       requests  total bytes   peak bytes");

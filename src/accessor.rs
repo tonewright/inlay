@@ -25,6 +25,7 @@ pub struct Accessor<'a> {
     width: usize,
     component: u64,
     normalized: bool,
+    unordered_sparse: bool,
     bytes: &'a [u8],
     stride: usize,
     pub(crate) aligned: bool,
@@ -74,13 +75,20 @@ pub(crate) fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result
 impl<'a> Accessor<'a> {
     /// Resolve a supported accessor and check physical ranges before decoding.
     pub fn of(document: &Value, bin: impl Into<Chunk<'a>>, at: usize) -> Result<Accessor<'a>, ReadError> {
-        let bin = bin.into();
+        Self::from_document(document, bin.into(), at, false)
+    }
+
+    pub(crate) fn from_document(document: &Value, bin: Chunk<'a>, at: usize, unordered: bool) -> Result<Self, ReadError> {
         let a = document["accessors"].get(at).ok_or_else(|| ReadError::Malformed(format!("accessor {at}")))?;
         let a = crate::layout::Object::<Descriptor>::deserialize(a).map_err(|e| crate::invalid(format!("/accessors/{at}"), e.to_string()))?;
-        Self::resolve(document, bin, at, &a)
+        Self::resolve_order(document, bin, at, &a, unordered)
     }
 
     pub(crate) fn resolve(document: &impl Views, bin: Chunk<'a>, at: usize, a: &Descriptor) -> Result<Self, ReadError> {
+        Self::resolve_order(document, bin, at, a, false)
+    }
+
+    fn resolve_order(document: &impl Views, bin: Chunk<'a>, at: usize, a: &Descriptor, unordered: bool) -> Result<Self, ReadError> {
         let count = a.count;
         if count == 0 || count > u32::MAX as usize {
             return Err(crate::invalid(format!("/accessors/{at}/count"), "expected a positive u32 count"));
@@ -104,6 +112,7 @@ impl<'a> Accessor<'a> {
                 (&[][..], element, true)
             }
         };
+        let mut unordered_sparse = false;
         let sparse = match &a.sparse {
             Some(s) => {
                 let sparse = s.count;
@@ -145,13 +154,22 @@ impl<'a> Accessor<'a> {
                     _ => ordered(indices.as_chunks::<4>().0.iter().map(|&v| u32::from_le_bytes(v)), count),
                 };
                 if !valid {
-                    return Err(ReadError::Malformed("sparse indices must increase within the accessor".into()));
+                    let bad = || ReadError::Malformed("sparse indices must increase within the accessor".into());
+                    if !unordered { return Err(bad()); }
+                    crate::budget(sparse, 4, crate::DEFAULT_DECODE_BYTES)?;
+                    let mut ids: Vec<_> = indices.chunks_exact(size_of(index_component)?)
+                        .map(|b| Self::integer_at(b, index_component, 0)).collect();
+                    ids.sort_unstable();
+                    if ids.last().is_some_and(|&id| id as usize >= count) || ids.windows(2).any(|p| p[0] == p[1]) {
+                        return Err(bad());
+                    }
                 }
+                unordered_sparse = !valid;
                 Some(Sparse { count: sparse, indices, index_component, values })
             }
             None => None,
         };
-        Ok(Accessor { limit: crate::DEFAULT_DECODE_BYTES, count, width, component, normalized, bytes, stride, aligned, sparse })
+        Ok(Accessor { limit: crate::DEFAULT_DECODE_BYTES, count, width, component, normalized, bytes, stride, aligned, sparse, unordered_sparse })
     }
 
     pub(crate) fn limited(mut self, limits: crate::Limits) -> Self {
@@ -236,6 +254,13 @@ impl<'a> Accessor<'a> {
         let element = self.width * size_of(self.component).unwrap_or(4);
         let isize = size_of(sparse.index_component).unwrap_or(4);
         let id = |k: usize| Self::integer_at(&sparse.indices[k * isize..], sparse.index_component, 0) as usize;
+        if self.unordered_sparse {
+            for k in 0..sparse.count {
+                let index = id(k);
+                if range.contains(&index) { put(index - range.start, &sparse.values[k * element..]); }
+            }
+            return;
+        }
         let (mut lo, mut hi) = (0, sparse.count);
         if range.start != 0 {
             while lo < hi {
@@ -438,3 +463,13 @@ impl<'a> Accessor<'a> {
 #[cfg(test)]
 #[path = "accessor_tests.rs"]
 mod tests;
+
+/// Resolve a byte range in a buffer view. Returns the absolute range and the optional stride (zero when absent).
+pub fn view_range(doc: &Value, bin: usize, view: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize), ReadError> {
+    span(doc, bin, view, offset, length)
+}
+
+/// Resolve a checked range of packed or strided elements and their byte step.
+pub fn element_range(doc: &Value, bin: usize, view: usize, offset: usize, count: usize, element: usize) -> Result<(Range<usize>, usize), ReadError> {
+    laid(doc, bin, view, offset, count, element)
+}

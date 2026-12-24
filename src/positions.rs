@@ -11,13 +11,7 @@ type Result<T> = std::result::Result<T, ReadError>;
 
 type Edits<'p> = Vec<(Span, &'p [[f32;3]])>;
 
-struct Span {
-    accessor: usize,
-    view: usize,
-    bytes: Range<usize>,
-    stride: usize,
-    count: usize,
-}
+use crate::lane::{Span, editable};
 
 // A pair of disjoint lanes may interleave within the same bufferView.
 // Keep a single cursor per span and emit packed attributes as one run.
@@ -31,36 +25,6 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
         if end < count { pending.push(Reverse((start + stride, i, end, stride, count))); }
         Some((start..start + (end - first) * 12, i, first..end))
     })
-}
-
-fn items(v: &Value) -> impl Iterator<Item = &Value> {
-    v.as_array().into_iter().flatten()
-}
-
-fn refers(v: &Value, id: usize) -> bool {
-    v.as_u64() == Some(id as u64)
-}
-
-fn references(doc: &Value, id: usize) -> usize {
-    let count = |map: &Value| map.as_object().into_iter().flat_map(|m| m.values()).filter(|v| refers(v, id)).count();
-    let mut uses = 0;
-    for m in items(&doc["meshes"]) {
-        for p in items(&m["primitives"]) {
-            uses += count(&p["attributes"]) + usize::from(refers(&p["indices"], id));
-            uses += items(&p["targets"]).map(count).sum::<usize>();
-        }
-    }
-    uses += items(&doc["skins"]).filter(|s| refers(&s["inverseBindMatrices"], id)).count();
-    for a in items(&doc["animations"]) {
-        for s in items(&a["samplers"]) {
-            uses += usize::from(refers(&s["input"], id)) + usize::from(refers(&s["output"], id));
-        }
-    }
-    uses
-}
-
-fn alias() -> ReadError {
-    ReadError::Unsupported("shared position storage".into())
 }
 
 impl Span {
@@ -79,32 +43,6 @@ impl Span {
         Ok(Self { accessor, view, bytes, stride, count })
     }
 
-    fn exclusive(&self, doc: &Value, bin: usize) -> Result<()> {
-        if references(doc, self.accessor) != 1 || items(&doc["images"]).any(|i| refers(&i["bufferView"], self.view)) {
-            return Err(alias());
-        }
-        for (i, v) in items(&doc["bufferViews"]).enumerate() {
-            if i == self.view { continue; }
-            let len = number(&v["byteLength"], "view length")?;
-            let (other, _) = crate::accessor::span(doc, bin, i, 0, len)?;
-            if other.start < self.bytes.end && other.end > self.bytes.start { return Err(alias()); }
-        }
-        for (i, a) in items(&doc["accessors"]).enumerate() {
-            if ["indices", "values"].iter().any(|k| refers(&a["sparse"][*k]["bufferView"], self.view)) {
-                return Err(alias());
-            }
-            if i == self.accessor || !refers(&a["bufferView"], self.view) { continue; }
-            // Disjoint lanes in a single interleaved record may share a view.
-            let view = &doc["bufferViews"][self.view];
-            if view.get("byteStride").is_none() { return Err(alias()); }
-            let pos = byte_field(&doc["accessors"][self.accessor], "byteOffset")? % self.stride;
-            let other = byte_field(a, "byteOffset")? % self.stride;
-            let width = crate::accessor::element_size(a)?;
-            if pos + 12 > self.stride || other + width > self.stride
-                || (other < pos + 12 && pos < other + width) { return Err(alias()); }
-        }
-        Ok(())
-    }
 }
 
 /// Minimum and maximum XYZ coordinates for a nonempty finite array.
@@ -178,14 +116,9 @@ impl<'a> Parsed<'a> {
     }
 
     fn checked_spans(&self, mesh:usize) -> Result<Vec<Span>> {
-        if self.document.get("extensionsUsed").is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
-            || self.document.get("extensionsRequired").is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
-            || items(&self.document["bufferViews"]).any(|v| v.get("extensions").is_some())
-            || items(&self.document["meshes"][mesh]["primitives"]).any(|v| v.get("extensions").is_some()) {
-            return Err(ReadError::Unsupported("editing extended geometry".into()));
-        }
+        editable(&self.document, Some(mesh))?;
         let spans = self.position_spans(mesh)?;
-        for s in &spans { s.exclusive(&self.document, self.bin().len())?; }
+        for s in &spans { s.exclusive(12, "position", &self.document, self.bin().len())?; }
         Ok(spans)
     }
 

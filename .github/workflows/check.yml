@@ -100,7 +100,7 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Check both supported APIs against the 0.5 baseline
         env:
-          BASE: 4531fde8ff188f7617ff6892fc58b4adc6f44ee2
+          BASE: 9e852faa990d2a8ecf072c96b06b12bd503427be
         run: |
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --all-features
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --only-explicit-features

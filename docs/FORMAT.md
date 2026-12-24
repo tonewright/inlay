@@ -54,5 +54,5 @@ references. They assume a structurally valid document and cannot interpret priva
 | Append a position morph | Keep original binary prefix, existing accessor numbers, unrelated extras and target order. Serialize new bounds and default weight as JSON numbers widened from f32. |
 | Compare an edit | Compare parsed JSON excluding selected bounds, and binary bytes outside the selected XYZ lanes. Call `positions` to validate finite values. |
 
-Bounds are not a source digest. Verify the source separately. Normals, tangents, morph deltas and skin weights remain
-unchanged. The caller decides whether a geometry change requires further work.
+Bounds are not a source digest. Verify the source separately. Position edits leave normals, tangents, morph deltas and skin weights unchanged.
+[Explicit skin edits](SKIN.md) have a separate contract. The caller decides whether a geometry change requires further work.

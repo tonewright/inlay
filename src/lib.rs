@@ -47,9 +47,12 @@ mod geometry;
 pub use geometry::InfluenceSet;
 mod metadata;
 mod scene;
-pub use scene::{Node, Primitive, Transform};
+pub use scene::{node_parents, joint_indices, Node, Primitive, Transform};
 mod morph;
-pub use metadata::{Metadata, MeshInfo, NodeInfo};
+pub use metadata::{read_json, prefix_json, json_prefix_len, Metadata, MeshInfo, NodeInfo};
+mod lane;
+mod skin;
+pub mod triangles;
 mod positions;
 pub use positions::bounds;
 
