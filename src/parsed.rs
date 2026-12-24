@@ -23,8 +23,9 @@ pub struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     /// The `.glb` whose bytes are `data`; refused where they are not a glTF 2 binary.
     pub fn of(data: &'a [u8]) -> Result<Parsed<'a>, ReadError> {
-        let (document, bin) = chunks(data)?;
-        Ok(Parsed { document: Cow::Owned(document), bin: Held::Whole(Cow::Borrowed(bin)), original: Some(data), original_json: Some(&data[json_chunk(data)?]) })
+        let (json, bin) = parts(data)?;
+        let document = decode(json, bin)?;
+        Ok(Parsed { document: Cow::Owned(document), bin: Held::Whole(Cow::Borrowed(bin)), original: Some(data), original_json: Some(json) })
     }
 
     /// Assemble a document from trusted, four-byte-aligned pieces. Each view must fit a single piece.
@@ -155,19 +156,28 @@ pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
 /// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.
 pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
     let (json, bin) = parts(data)?;
+    Ok((decode(json, bin)?, bin))
+}
+
+fn decode(json: &[u8], bin: &[u8]) -> Result<Value, ReadError> {
     let document: Value = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
-    if document["asset"]["version"] != "2.0" {
+    let buffers = document.get("buffers");
+    let embedded = buffers.and_then(Value::as_array)
+        .filter(|b| b.len() == 1 && b[0].get("uri").is_none())
+        .map(|b| b[0]["byteLength"].as_u64());
+    check_header(document["asset"]["version"].as_str(), buffers.is_some(), embedded, bin.len())?;
+    Ok(document)
+}
+
+pub(crate) fn check_header(version: Option<&str>, buffers: bool, embedded: Option<Option<u64>>, size: usize) -> Result<(), ReadError> {
+    if version != Some("2.0") {
         return Err(ReadError::Unsupported("asset version other than 2.0".into()));
     }
-    match document.get("buffers") {
-        None if bin.is_empty() => (),
-        Some(buffers) if buffers.as_array().is_some_and(|b| b.len() == 1) && buffers[0].get("uri").is_none() => {
-            let declared = buffers[0]["byteLength"].as_u64().ok_or_else(|| ReadError::Malformed("missing buffer length".into()))?;
-            if declared > bin.len() as u64 || bin.len() as u64 - declared > 3 {
-                return Err(ReadError::Malformed("buffer length differs from BIN".into()));
-            }
-        }
-        _ => return Err(ReadError::Unsupported("expected a single embedded buffer".into())),
+    if !buffers && size == 0 { return Ok(()); }
+    let declared = embedded.ok_or_else(|| ReadError::Unsupported("expected a single embedded buffer".into()))?
+        .ok_or_else(|| ReadError::Malformed("missing buffer length".into()))?;
+    if declared > size as u64 || size as u64 - declared > 3 {
+        return Err(ReadError::Malformed("buffer length differs from BIN".into()));
     }
-    Ok((document, bin))
+    Ok(())
 }

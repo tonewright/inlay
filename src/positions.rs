@@ -3,7 +3,7 @@
 
 //! Checked rest-position editing. One mesh may contain several primitives.
 
-use std::ops::Range;
+use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
 use crate::{Parsed, ReadError, accessor::{laid, number, byte_field}};
 
@@ -224,32 +224,43 @@ impl<'a> Parsed<'a> {
         let spans = self.checked_spans(mesh)?;
         let mut edits = Vec::new();
         let mut at = 0;
-        for s in spans {
+        for mut s in spans {
             let end = at + s.count;
             let replacement = points.get(at..end).ok_or_else(|| ReadError::Malformed("wrong position count".into()))?;
             at = end;
-            let (min,max) = bounds(replacement)?;
             let bytes = self.bin().at(s.bytes.clone()).ok_or_else(|| ReadError::Malformed("split position view".into()))?;
-            let mut low = [f32::INFINITY;3];
-            let mut high = [f32::NEG_INFINITY;3];
-            let mut different = false;
-            for (record,p) in bytes.chunks(s.stride).zip(replacement) {
+            let (mut first, mut last) = (s.count, 0);
+            let mut low = [f32::INFINITY; 3];
+            let mut high = [f32::NEG_INFINITY; 3];
+            let mut min = low;
+            let mut max = high;
+            for (i, (record, p)) in bytes.chunks(s.stride).zip(replacement).enumerate() {
+                let v = bytemuck::pod_read_unaligned::<[f32; 3]>(&record[..12]);
+                if v.map(f32::to_bits) != p.map(f32::to_bits) {
+                    first = first.min(i);
+                    last = i + 1;
+                }
                 for k in 0..3 {
-                    let v = f32::from_le_bytes(record[k*4..k*4+4].try_into().unwrap());
-                    if !v.is_finite() { return Err(ReadError::Malformed("nonfinite positions".into())); }
-                    different |= v.to_bits() != p[k].to_bits();
-                    low[k] = low[k].min(v);
-                    high[k] = high[k].max(v);
+                    if !v[k].is_finite() || !p[k].is_finite() {
+                        return Err(ReadError::Malformed("nonfinite positions".into()));
+                    }
+                    low[k] = low[k].min(v[k]);
+                    high[k] = high[k].max(v[k]);
+                    min[k] = min[k].min(p[k]);
+                    max[k] = max[k].max(p[k]);
                 }
             }
-            if !different { continue; }
+            if last == 0 { continue; }
             self.original = None;
             if (low, high) != (min, max) {
                 let a = &mut self.document_mut()["accessors"][s.accessor];
                 a["min"] = json!(min);
                 a["max"] = json!(max);
             }
-            edits.push((s, replacement));
+            s.bytes.end = s.bytes.start + (last - 1) * s.stride + 12;
+            s.bytes.start += first * s.stride;
+            s.count = last - first;
+            edits.push((s, &replacement[first..last]));
         }
         if at != points.len() {return Err(ReadError::Malformed("wrong position count".into()));}
         Ok(edits)
@@ -273,7 +284,7 @@ impl<'a> Parsed<'a> {
 
     /// Stream a checked edit to a writer, borrowing the original BIN for a parsed file.
     /// No bytes are emitted until all edits have passed validation. Discard partial output on I/O error.
-    /// Use a buffered writer for strided records. Segmented builder data is joined once.
+    /// Strided edits use bounded scratch space. Segmented builder data is joined once.
     pub fn write_positions(self, mesh: usize, points: &[[f32;3]], out: &mut impl std::io::Write) -> Result<()> {
         self.emit_positions(mesh,points, |_| Ok(out)).map(drop)
     }
@@ -285,7 +296,7 @@ impl<'a> Parsed<'a> {
     }
 
     fn emit_positions<W: std::io::Write>(mut self, mesh: usize, points: &[[f32;3]], make: impl FnOnce(usize) -> Result<W>) -> Result<W> {
-        let edits = self.prepare(mesh,points)?;
+        let mut edits = self.prepare(mesh,points)?;
         let io = |e:std::io::Error| ReadError::Io(e.to_string());
         if let Some(data) = self.original {
             let mut out = make(data.len())?;
@@ -295,21 +306,68 @@ impl<'a> Parsed<'a> {
         let json = self.json_text()?;
         let source = self.bin().whole();
         let mut out = make(crate::glb::length(json.len(), source.len()).map_err(io)?)?;
-        let mut start = 0;
-        let mut ordered = runs(edits.iter().map(|(s, _)| s));
-        let mut done = false;
-        let pieces = std::iter::from_fn(|| {
-            if done { return None; }
-            if let Some((bytes, i, points)) = ordered.next() {
-                let prefix = &source[start..bytes.start];
-                start = bytes.end;
-                Some([prefix, bytemuck::cast_slice(&edits[i].1[points])])
-            } else {
-                done = true;
-                Some([&source[start..], &[]])
-            }
-        });
-        crate::glb::write(&mut out, &json, source.len(), pieces.flatten()).map_err(io)?;
+        edits.sort_unstable_by_key(|(span, _)| span.bytes.start);
+        crate::glb::write_payload(&mut out, &json, source.len(), |out| {
+            write_edits(out, &source, &edits)
+        }).map_err(io)?;
         Ok(out)
     }
+}
+
+fn write_edits(out: &mut impl Write, source: &[u8], edits: &Edits<'_>) -> io::Result<()> {
+    let mut at = 0;
+    let mut scratch = Vec::new();
+    let mut rest = edits.as_slice();
+    while let Some((span, points)) = rest.first() {
+        let start = span.bytes.start;
+        let mut end = span.bytes.end;
+        let mut n = 1;
+        while n < rest.len() && rest[n].0.bytes.start < end {
+            end = end.max(rest[n].0.bytes.end);
+            n += 1;
+        }
+        out.write_all(&source[at..start])?;
+        if n == 1 && (span.stride == 12 || span.count == 1) {
+            out.write_all(bytemuck::cast_slice(points))?;
+        } else {
+            write_strided(out, source, &rest[..n], start..end, &mut scratch)?;
+        }
+        rest = &rest[n..];
+        at = end;
+    }
+    out.write_all(&source[at..])
+}
+
+fn write_strided(out: &mut impl Write, source: &[u8], edits: &[(Span, &[[f32; 3]])],
+    range: Range<usize>, scratch: &mut Vec<u8>) -> io::Result<()> {
+    const BLOCK: usize = 32 * 1024;
+    let stride = edits[0].0.stride;
+    let block = BLOCK / stride * stride;
+    scratch.clear();
+    scratch.reserve(block.min(range.len()));
+    let mut start = range.start;
+    while start < range.end {
+        let mut end = start.saturating_add(block).min(range.end);
+        // Different lanes can start in different rows. Never split one XYZ across blocks.
+        for (s, _) in edits {
+            if s.bytes.start < end && end < s.bytes.end {
+                let tail = (end - s.bytes.start) % stride;
+                if tail < 12 { end -= tail; }
+            }
+        }
+        scratch.clear();
+        scratch.extend_from_slice(&source[start..end]);
+        for (s, points) in edits {
+            if s.bytes.end <= start || s.bytes.start >= end { continue; }
+            let first = start.saturating_sub(s.bytes.start).div_ceil(stride);
+            let offset = s.bytes.start + first * stride - start;
+            if offset >= scratch.len() { continue; }
+            for (row, p) in scratch[offset..].chunks_mut(stride).zip(&points[first..]) {
+                row[..12].copy_from_slice(bytemuck::bytes_of(p));
+            }
+        }
+        out.write_all(scratch)?;
+        start = end;
+    }
+    Ok(())
 }

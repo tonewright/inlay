@@ -22,6 +22,7 @@ in PowerShell. Use these commands on both Linux and Windows.
 ```sh
 cargo clippy --locked -p inlay --all-targets -- -D warnings
 cargo test --locked -p inlay
+cargo test --locked -p inlay --no-default-features
 cargo doc --locked -p inlay --no-deps --lib
 cargo build --locked -p inlay --release
 cargo package --locked --list
@@ -61,7 +62,7 @@ Generated tests also compare strided and sparse output against gltf-rs.
 4. Run `cargo +nightly-2026-10-05 fuzz run roundtrip target/seeds -- -max_total_time=180 -max_len=65536 -timeout=10`.
 5. Check that the run ends without a failure. Minimize any failure in `fuzz/artifacts` and add a synthetic regression before fixing it.
 
-The target checks no-op byte identity, geometry-reader parity and accepted position edits. CI runs a short
+The target checks no-op byte identity, JSON changes, geometry-reader parity and accepted position edits. CI runs a short
 exercise on changes and a longer one weekly. Keep the seed directory separate from the validator outputs.
 
 ## Commits

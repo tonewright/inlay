@@ -8,6 +8,13 @@ A complete version 2 GLB holds JSON and optionally one embedded BIN buffer. Inpu
 agree. Extra chunks, URI buffers and other asset versions are rejected. `Parsed::built` accepts trusted caller-built JSON
 and aligned pieces. Each view must fit in one piece. `document_mut` hands responsibility for document consistency to the caller.
 
+For JSON-only changes, `Editable::of` parses a full sonic-rs tree and borrows the BIN. It rejects duplicate
+`asset`, `asset.version`, `buffers` and embedded `byteLength` fields. Use unique keys throughout the document.
+After `document_mut`, output checks the version and buffer declarations again. It can change whitespace and
+field order while preserving untouched number tokens and all BIN bytes. Validate geometry separately.
+
+`glb::Frame` checks padded lengths and the GLB size limit. The caller supplies valid JSON and matching BIN data.
+
 Read scalar, VEC2 through VEC4 and MAT4 data. Integer normalization follows glTF. Sparse indices must be unsigned,
 strictly increasing and within the accessor. Sparse logical counts may exceed the size of the BIN in bytes.
 Bound input sizes in the caller. See [validation](VALIDATION.md) and [allocation limits](PERFORMANCE.md).

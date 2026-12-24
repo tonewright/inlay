@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "inlay"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -13,7 +13,12 @@ include = ["src/**/*.rs", "tests/**/*.rs", "/README.md", "/LICENSE", "/Cargo.tom
 publish = false
 description = "GLB 2.0 binary geometry, custom attributes and checked position editing"
 
+[features]
+default = ["editable"]
+editable = ["dep:sonic-rs"]
+
 [dependencies]
+sonic-rs = { version = "0.5.12", features = ["arbitrary_precision"], optional = true }
 serde = { version = "1", features = ["derive"] }
 bytemuck = { version = "1.25", features = ["min_const_generics"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -27,6 +27,7 @@ fn bench<T>(name: &str, bytes: usize, f: impl Fn() -> T) {
 fn main() {
     let many = fixtures::primitives(128);
     println!("128 primitives, {} bytes", many.len());
+    compare_editable(&many);
     pair("index + positions", || inlay::GeometryReader::of(&many).unwrap().positions(0).unwrap(), || {
         let glb = gltf::binary::Glb::from_slice(&many).unwrap();
         let doc = gltf::Document::from_json_without_validation(serde_json::from_slice(&glb.json).unwrap());
@@ -49,18 +50,31 @@ fn main() {
         assert_eq!(stream(), owned());
         let json = inlay::json_chunk(&file).unwrap().len();
         bench("metadata", json, || Metadata::of(black_box(&file)).unwrap());
-        bench("editable JSON", json, parse);
+        bench("Parsed (serde_json)", json, parse);
+        #[cfg(feature = "editable")]
+        bench("Editable (sonic-rs)", json, || inlay::Editable::of(black_box(&file)).unwrap());
         bench("validate", bytes, || Parsed::validated(black_box(&file)).unwrap());
         bench("positions", n * 12, || p.positions(0).unwrap());
         bench("sparse to dense", n * 12, || p.accessor(2).unwrap().values().unwrap());
         bench("sparse moved", n.div_ceil(13) * 16, || p.accessor(2).unwrap().moved(|i,d| Some((i,d))).unwrap());
         bench("owned edit", bytes, owned);
         bench("direct edit", bytes, stream);
+        for point in &mut points { point[1] = 0.125; }
+        let dense = || parse().positions_to_bytes(0, black_box(&points)).unwrap();
+        let writer = || {
+            let mut out = Vec::with_capacity(file.len() + 64);
+            parse().write_positions(0, black_box(&points), &mut out).unwrap();
+            out
+        };
+        assert_eq!(dense(), writer());
+        assert_eq!(dense(), parse().with_positions(0, &points).unwrap().to_bytes().unwrap());
+        bench("replace all XYZ", bytes, writer);
+        compare_editable(&file);
         compare(&file);
     }
 }
 
-fn batch<T>(f: &impl Fn() -> T) -> f64 {
+fn batch<T>(f: &mut impl FnMut() -> T) -> f64 {
     let start = Instant::now();
     let mut count = 0;
     while start.elapsed().as_millis() < 5 {
@@ -70,16 +84,16 @@ fn batch<T>(f: &impl Fn() -> T) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / count as f64
 }
 
-fn pair<T: PartialEq>(name: &str, ours: impl Fn() -> T, other: impl Fn() -> T) {
+fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl FnMut() -> T) {
     assert!(ours() == other(), "{name} outputs differ");
     let (mut a, mut b) = ([0.; 15], [0.; 15]);
     for i in 0..15 {
         if i % 2 == 0 {
-            a[i] = batch(&ours);
-            b[i] = batch(&other);
+            a[i] = batch(&mut ours);
+            b[i] = batch(&mut other);
         } else {
-            b[i] = batch(&other);
-            a[i] = batch(&ours);
+            b[i] = batch(&mut other);
+            a[i] = batch(&mut ours);
         }
     }
     a.sort_by(f64::total_cmp);
@@ -118,9 +132,48 @@ fn compare(data: &[u8]) {
         gltf::accessor::Iter::<[f32;3]>::new(doc.accessors().nth(2).unwrap(), |_| Some(&bin))
             .unwrap().collect::<Vec<_>>().into_flattened()
     });
-    pair("assemble GLB", || {
-        let mut out = Vec::with_capacity(data.len());
-        inlay::glb::write(&mut out, json, bin.len(), std::iter::once(bin.as_ref())).unwrap();
-        out
-    }, || glb.to_vec().unwrap());
+    let frame = || inlay::glb::Frame::new(black_box(json), black_box(&bin)).unwrap();
+    pair("assemble fresh", || frame().to_vec(), || black_box(&glb).to_vec().unwrap());
+    let mut left = Vec::with_capacity(data.len());
+    let mut right = Vec::with_capacity(data.len());
+    pair("assemble reused", || {
+        frame().assemble_into(&mut left);
+        black_box(&left).len()
+    }, || {
+        right.clear();
+        black_box(&glb).to_writer(&mut right).unwrap();
+        black_box(&right).len()
+    });
+    assert_eq!(left, right);
+    assert_eq!(left, data);
 }
+
+#[cfg(feature = "editable")]
+fn compare_editable(data: &[u8]) {
+    use inlay::{Editable, editable::JsonValueTrait};
+    let ours = || {
+        let mut file = Editable::of(black_box(data)).unwrap();
+        file.document_mut()["meshes"][0]["name"] = "Renamed".into();
+        file
+    };
+    let other = || {
+        let glb = gltf::binary::Glb::from_slice(black_box(data)).unwrap();
+        let mut root: gltf::json::Root = serde_json::from_slice(&glb.json).unwrap();
+        root.meshes[0].name = Some("Renamed".into());
+        root
+    };
+    let written = ours().to_bytes().unwrap();
+    let result = Parsed::validated(&written).unwrap();
+    assert_eq!(result.document()["meshes"][0]["name"], "Renamed");
+    assert_eq!(result.bin().whole(), Parsed::of(data).unwrap().bin().whole());
+    pair("parse + rename", || {
+        let file = black_box(ours());
+        file.document()["meshes"][0]["name"].as_str().unwrap() == "Renamed"
+    }, || {
+        let root = black_box(other());
+        root.meshes[0].name.as_deref() == Some("Renamed")
+    });
+}
+
+#[cfg(not(feature = "editable"))]
+fn compare_editable(_: &[u8]) {}

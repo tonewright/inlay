@@ -9,6 +9,14 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|bytes: &[u8]| {
     if bytes.len() > 65_536 { return; }
     let _ = Metadata::read(bytes, 65_536);
+    if let Ok(mut edit) = inlay::Editable::of(bytes) {
+        assert_eq!(&*edit.bytes().unwrap(), bytes);
+        edit.document_mut()["asset"]["generator"] = "Test".into();
+        if let Ok(changed) = edit.bytes() {
+            let reopened = inlay::Editable::of(&changed).unwrap();
+            assert_eq!(edit.bin(), reopened.bin());
+        }
+    }
     let fast = GeometryReader::of(bytes);
     let Ok(p) = Parsed::of(bytes) else { return };
     assert_eq!(p.to_bytes().unwrap(), bytes);

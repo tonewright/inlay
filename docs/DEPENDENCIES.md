@@ -1,11 +1,12 @@
 # Dependency policy
 
-**Status — built · 2026-12-24.** Inlay uses three direct crates and the Rust standard library. The committed lockfile fixes versions used by CI.
+**Status — built · 2026-12-24.** Inlay uses three required crates, one default-enabled optional crate and the Rust standard library. The committed lockfile fixes versions used by CI.
 
 | Crate | Purpose |
 | --- | --- |
 | `serde` with `derive` | Deserialize the metadata projection while skipping unrelated fields. |
 | `serde_json` with `float_roundtrip` | Preserve unmodeled JSON fields and round-trip finite floating point values through the JSON model. |
+| `sonic-rs` with `arbitrary_precision` | Provide the `Editable` JSON tree and retain unchanged number tokens. Disabling default features removes this dependency and its extra build cost. |
 | `bytemuck` with `min_const_generics` | Cast typed little-endian slices without local unsafe code, including arrays of arbitrary width. |
 
 The library has no host, filesystem, network or graphics dependency. Keep the little-endian check while typed slices

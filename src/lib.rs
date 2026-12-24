@@ -28,6 +28,10 @@ pub mod bin;
 pub mod chunk;
 pub mod glb;
 mod parsed;
+#[cfg(feature = "editable")]
+pub mod editable;
+#[cfg(feature = "editable")]
+pub use editable::Editable;
 mod layout;
 mod reader;
 pub use reader::GeometryReader;

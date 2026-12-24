@@ -32,6 +32,7 @@ jobs:
       - run: rustup show active-toolchain
       - run: cargo clippy --locked -p inlay --all-targets -- -D warnings
       - run: cargo test --locked -p inlay
+      - run: cargo test --locked -p inlay --no-default-features
       - run: cargo doc --locked -p inlay --no-deps --lib
       - run: cargo build --locked -p inlay --release
       - run: cargo package --locked --list

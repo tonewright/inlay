@@ -9,6 +9,7 @@
 | List meshes and nodes | `Metadata::read(reader, json_limit)` | Reads 20 header bytes and exactly the padded JSON block. Skips unrelated JSON fields and leaves the BIN header unread. The limit is in bytes. |
 | Inspect a complete byte slice | `Metadata::of` | Checks the header and total length. Returns owned names, node references and primitive counts. |
 | Extract mesh data | `GeometryReader::of` | Reads the mesh, view and accessor tables, skips unrelated data and borrows the BIN. Checks requested spans during access. |
+| Edit only JSON with the default `editable` feature | `Editable::of` | Checks framing, version and embedded buffer length. Rechecks declarations on changed output. Use `Parsed::validated` on the result for geometry checks. |
 | Retain unknown JSON and original bytes | `Parsed::of` | Checks framing, version and embedded buffer length. Borrows the file and builds an editable JSON tree. |
 | Pass storage to a separate schema reader | `Parsed::of` then `validate_storage` | Also checks all views, accessors, sparse IDs and payloads, finite stored floats and primitive attribute references. |
 | Consume supported geometry | `Parsed::validated` | Runs storage checks and checks mesh, scene, skin and animation references described below. Returns the same borrowed `Parsed`. |

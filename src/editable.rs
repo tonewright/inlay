@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: 2026 stringwright
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Mutable, full-document JSON for edits that leave the BIN unchanged.
+//! Enabled by the default `editable` feature. The value type and traits below come from sonic-rs.
+
+use std::{borrow::Cow, io::Write};
+use crate::{ReadError, glb::Frame, parsed::{parts, check_header}};
+pub use sonic_rs::{Value, JsonValueTrait, JsonContainerTrait, JsonValueMutTrait, json};
+
+type Result<T> = std::result::Result<T, ReadError>;
+
+/// An eagerly parsed, mutable JSON tree with a borrowed BIN.
+///
+/// Use this for arbitrary JSON changes, including extras and custom extension fields. The caller
+/// must keep the document consistent with its binary data. For checked geometry edits use
+/// [crate::Parsed]. For selective reads use [crate::GeometryReader].
+///
+/// ```
+/// use inlay::{Editable, ReadError};
+/// let mut bytes = vec![];
+/// inlay::glb::write(&mut bytes, r#"{"asset":{"version":"2.0"}}"#, 0, std::iter::empty())?;
+/// let mut model = Editable::of(&bytes)?;
+/// model.document_mut()["asset"]["generator"] = "Workshop".into();
+/// let result = model.to_bytes()?;
+/// assert_eq!(inlay::Parsed::validated(&result)?.document()["asset"]["generator"], "Workshop");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct Editable<'a> {
+    document: Value,
+    original: Option<&'a [u8]>,
+    bin: &'a [u8],
+}
+
+impl<'a> Editable<'a> {
+    /// Parse all JSON values and check GLB framing, version and embedded buffer length.
+    /// This does not validate accessor ranges, references or application-specific fields.
+    pub fn of(bytes: &'a [u8]) -> Result<Self> {
+        let (json, bin) = parts(bytes)?;
+        let document: Value = sonic_rs::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
+        check(&document, bin.len())?;
+        Ok(Self { document, original: Some(bytes), bin })
+    }
+
+    /// The complete document, including fields outside the glTF schema.
+    pub fn document(&self) -> &Value { &self.document }
+
+    /// Request mutable access. Subsequent output reserializes JSON even if no value changes.
+    /// Whitespace and ordering may change. Unmodified number tokens retain their precision. The BIN remains untouched.
+    pub fn document_mut(&mut self) -> &mut Value {
+        self.original = None;
+        &mut self.document
+    }
+
+    /// Original BIN bytes, including any alignment padding.
+    pub fn bin(&self) -> &'a [u8] { self.bin }
+
+    fn json(&self) -> Result<String> {
+        check(&self.document, self.bin.len())?;
+        sonic_rs::to_string(&self.document).map_err(|e| ReadError::Malformed(e.to_string()))
+    }
+
+    /// Borrow an untouched source or assemble a changed document. Recheck buffer declarations first.
+    pub fn bytes(&self) -> Result<Cow<'a, [u8]>> {
+        if let Some(data) = self.original { return Ok(Cow::Borrowed(data)); }
+        let json = self.json()?;
+        let frame = Frame::new(&json, self.bin).map_err(|e| ReadError::Malformed(e.to_string()))?;
+        Ok(Cow::Owned(frame.to_vec()))
+    }
+
+    /// Return a complete GLB, preserving every original byte until [Self::document_mut] is called.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> { Ok(self.bytes()?.into_owned()) }
+
+    /// Stream to a caller-owned writer. Discard partial output on I/O failure.
+    pub fn write_to(&self, out: &mut impl Write) -> Result<()> {
+        let io = |e: std::io::Error| ReadError::Io(e.to_string());
+        if let Some(data) = self.original { return out.write_all(data).map_err(io); }
+        Frame::new(&self.json()?, self.bin).map_err(io)?.write_to(out).map_err(io)
+    }
+}
+
+fn unique<'a>(parent: &'a Value, field: &str, path: &str) -> Result<Option<&'a Value>> {
+    let Some(object) = parent.as_object() else { return Ok(None); };
+    let mut matching = object.iter().filter(|(key, _)| *key == field);
+    let first = matching.next().map(|(_, v)| v);
+    if matching.next().is_some() {
+        return Err(crate::invalid(path, "duplicate framing field"));
+    }
+    Ok(first)
+}
+
+fn check(document: &Value, size: usize) -> Result<()> {
+    let asset = unique(document, "asset", "/asset")?.ok_or_else(|| crate::invalid("/asset", "missing asset"))?;
+    let version = unique(asset, "version", "/asset/version")?.and_then(|v| v.as_str());
+    let buffers = unique(document, "buffers", "/buffers")?;
+    let embedded = match buffers.and_then(|v| v.as_array()) {
+        Some(b) if b.len() == 1 && b[0].get("uri").is_none() => {
+            Some(unique(&b[0], "byteLength", "/buffers/0/byteLength")?.and_then(|n| n.as_u64()))
+        }
+        _ => None,
+    };
+    check_header(version, buffers.is_some(), embedded, size)
+}

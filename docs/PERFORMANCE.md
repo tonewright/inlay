@@ -1,19 +1,21 @@
 # Measuring GLB operations
 
-**Status — record · 2026-12-24.** This guide describes the 0.3 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
+**Status — record · 2026-12-24.** This guide describes the 0.4 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
 
 ## Choose an output path
 
 | API | Main memory cost |
 | --- | --- |
 | `GeometryReader::of` | Compact geometry tables and a borrowed BIN. Single-primitive position reads allocate only their returned coordinates. |
+| `Editable::of` | Full sonic-rs tree and borrowed BIN. `bytes` borrows the untouched file. Mutable access requires fresh JSON on output. |
+| `glb::Frame::new` | Borrows encoded chunks and stores headers inline. `slices` and `write_to` need no output allocation. `to_vec` allocates once. `assemble_into` clears the vector and reuses capacity. |
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
 | `Accessor::values` | Dense f32 output. `values_with_limit` accepts an explicit byte cap. The default 256 MiB cap applies per checked numeric output, not to total process memory. |
 | `with_positions` | Keeps the edited model available. The first changed position makes the BIN owned. Serializing to a vector later also allocates the output file. |
-| `positions_to_bytes` | Allocates a final vector and emits unchanged ranges and replacements directly. Packed records copy in bulk. Strided edits emit many small runs. |
-| `write_positions` | Emits the same runs to a writer. Use a buffered sink. Segmented builder input can require joining the pieces. |
+| `positions_to_bytes` | Allocates a final vector and emits unchanged ranges and replacements directly. Packed records copy in bulk. Only the span between the first and last changed records needs patching. |
+| `write_positions` | Streams unchanged ranges directly and batches large interleaved edits in a reusable 32 KiB block. Use a buffered sink. Segmented builder input can require joining the pieces. |
 | `append_position_morph` | Collects moved vertices and appends aligned pieces. Existing BIN data stays in place. |
 | `write_to` | Writes existing segments without joining them. A modified JSON tree requires a serialized string. |
 
@@ -24,7 +26,7 @@
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
 4. Record machine load, revision, toolchain and input sizes for comparisons. Host profiling should also compare peak working set and hashes for the complete operation.
 
-## Differential measurements in 0.3
+## Differential measurements in 0.4
 
 See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.
 
@@ -34,13 +36,19 @@ microseconds and the ratio of gltf-rs time to Inlay time. A ratio above one mean
 The 128-primitive case measures table and small-primitive overhead. Record sizes for the other three cases
 are 12, 12 and 32 bytes respectively.
 
+- **Parse and rename** parses the full JSON with `Editable::of` or `Glb::from_slice` and a typed
+  `gltf::json::Root` with names enabled. Both borrow the BIN, change the first mesh name and observe
+  the result. Neither performs full schema validation or serialization. Inlay also retains unknown
+  fields. Use the separate `Parsed` row for the existing serde_json geometry editor.
 - **Index and read** compares `GeometryReader` against `Glb::from_slice` plus a typed `Document` without
   validation. Both borrow the binary input and return all positions. The indexed projection skips unrelated
   JSON. Full editable parsing and full geometry validation are separate workloads.
 - **Read** starts with both documents already indexed. Indices include range checks in Inlay. The morph
   benchmark expands the same sparse accessor into a flat float32 vector in each implementation.
 - **Assemble** gives both writers the same pre-encoded JSON and BIN blocks. Expect memory-copy costs to
-  dominate. This comparison excludes mesh generation and JSON serialization.
+  dominate. This comparison excludes mesh generation and JSON serialization. Fresh output uses
+  `to_vec` on each side. Reuse compares `Frame::assemble_into` with `Glb::to_writer` into cleared
+  vectors of sufficient capacity. Both include writing the header, payloads and padding.
 
 Run `cargo bench --locked --bench allocations` separately. It counts current-thread heap requests, total
 requested bytes and peak live bytes during each operation, excluding prepared inputs. These values differ
@@ -64,5 +72,4 @@ in raw index work. Results matched for every stored change. The direct edit avoi
 Seven paired Cadenza replay runs with the same expected output had median peak working sets of 94.93 and 66.29 MiB.
 
 These results apply to the measured operations. Sparse expansion and full validation have different costs.
-Typed metadata omits most fields, while the editable path retains the entire tree. Strided direct output can
-be slower than an owned edit because it must interleave short writes. Use the workload you actually ship.
+Typed metadata omits most fields, while the editable path retains the entire tree. Measure the layouts and edit patterns you actually ship.

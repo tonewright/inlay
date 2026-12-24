@@ -28,14 +28,24 @@ fn main() {
         println!("                       requests  total bytes   peak bytes");
         measure("metadata", || Metadata::of(&data).unwrap());
         measure("geometry index", || GeometryReader::of(&data).unwrap());
-        measure("editable JSON", parse);
+        measure("Parsed (serde_json)", parse);
+        #[cfg(feature = "editable")]
+        measure("Editable (sonic-rs)", || inlay::Editable::of(&data).unwrap());
+        let json = std::str::from_utf8(&data[inlay::json_chunk(&data).unwrap()]).unwrap();
+        let bin = parse().bin().whole().into_owned();
+        let frame = || inlay::glb::Frame::new(json, &bin).unwrap();
+        assert_eq!(measure("borrowed frame", frame), 0);
+        measure("assemble fresh", || frame().to_vec());
         measure("validate", || Parsed::validated(&data).unwrap());
         measure("positions", || reader.positions(0).unwrap());
         measure("sparse to dense", || reader.accessor(2).unwrap().values().unwrap());
         let owned = measure("owned edit", || parse().with_positions(0,&points).unwrap().to_bytes().unwrap());
         let direct = measure("direct edit", || parse().positions_to_bytes(0,&points).unwrap());
         let streamed = measure("stream edit", || parse().write_positions(0,&points,&mut std::io::sink()).unwrap());
+        for p in &mut points { p[1] = 0.125; }
+        let full = measure("stream all XYZ", || parse().write_positions(0,&points,&mut std::io::sink()).unwrap());
         if n >= 60_000 {
+            assert!(full < data.len() as u64);
             assert!(streamed < data.len() as u64 && direct < owned);
         }
     }

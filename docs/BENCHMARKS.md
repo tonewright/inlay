@@ -1,8 +1,79 @@
-# Version 0.3 benchmark record
+# GLB benchmark record
 
 **Status — record · 2026-12-24.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
 
-## Synthetic geometry
+## Version 0.4
+
+The Windows run used an Intel Core i9-13900KF and Rust 1.95.0. Each cell gives median Inlay / gltf-rs
+microseconds. The [paired harness](../benches/geometry.rs) alternates libraries over 15 batches and checks
+results. All files are in memory. Edit timing ends after changing a mesh name. Assembly takes already encoded
+chunks. These operations have different costs and cannot predict a complete export time.
+
+| Operation | 300 packed | 60,000 packed | 60,000 strided |
+| --- | ---: | ---: | ---: |
+| Parse and rename | 3.61 / 8.63 | 3.66 / 8.79 | 3.60 / 8.57 |
+| Open and read positions | 6.52 / 11.67 | 48.89 / 319.50 | 79.12 / 324.78 |
+| Read indexed positions | 0.24 / 1.76 | 41.80 / 324.37 | 67.42 / 330.99 |
+| Read triangle indices | 0.26 / 0.54 | 22.13 / 86.22 | 22.10 / 86.86 |
+| Expand sparse morph | 0.13 / 1.49 | 23.52 / 285.88 | 23.74 / 287.07 |
+| Assemble fresh | 0.15 / 0.15 | 274.02 / 267.49 | 491.02 / 497.45 |
+| Assemble reused | 0.08 / 0.06 | 33.31 / 33.25 | 65.81 / 66.49 |
+
+With 128 primitives, parse and rename took 23.29 / 76.62 µs and opening and reading positions took
+58.04 / 75.47 µs. Small reused output favored gltf-rs by about 20 ns. For larger outputs, reusing
+capacity mattered more than the choice of writer. Either library can lead on a repeat run.
+
+On the strided fixture, opening `Editable` alone took 2.93 µs, seven heap requests and 19,740 peak bytes.
+The existing `Parsed` took 21.72 µs, 371 requests and 59,440 peak bytes. It retains the serde_json API
+for geometry operations. Borrowed framing allocated nothing. Contiguous output allocated once.
+
+### Strided edits against Inlay 0.3
+
+A separate paired release run compared `Parsed::write_positions` with revision `eceae28` on the same
+60,000 strided vertices. A counting writer consumed the slices without disk I/O. Both versions included
+parsing and checking the edit. The corresponding vector outputs matched byte for byte.
+
+| Changed vertices | 0.4 (µs) | 0.3 (µs) | Writes in 0.4 | Writes in 0.3 |
+| --- | ---: | ---: | ---: | ---: |
+| One | 336.13 | 1,247.00 | 6 | 120,004 |
+| All | 409.30 | 1,233.04 | 63 | 120,004 |
+
+Trimming unchanged ends avoids revisiting most records for a localized edit. Batching interleaved
+records limits calls for a full replacement. Peak heap for the full streamed edit was 96,368 bytes
+excluding prepared input and replacement points. Direct vector output was 2.24× and 1.64× faster
+respectively. Packed edits on the two larger inputs below changed by about 4% or less.
+
+### Larger models and a second reader
+
+A separate release probe used 15 alternating batches of at least 8 ms on two private, packed inputs.
+The same Rust toolchain compiled both implementations. Each cell gives Inlay / gltf-rs microseconds.
+
+| Operation | 22.36 MB | 30.15 MB |
+| --- | ---: | ---: |
+| Parse editable JSON | 113.21 / 383.09 | 164.63 / 557.59 |
+| Parse and rename | 114.80 / 363.65 | 164.19 / 529.59 |
+| Open and read positions | 226.31 / 562.46 | 342.85 / 728.09 |
+| Expand a sparse morph | 27.28 / 226.44 | 27.25 / 224.80 |
+| Assemble fresh | 4,153 / 4,135 | 5,191 / 5,107 |
+| Assemble reused | 1,564 / 1,503 | 2,332 / 2,296 |
+
+The read-only name probe rotated three libraries over 15 batches of at least 8 ms. It verified identical
+owned lists of optional mesh names. Inlay projects metadata, gltf-rs builds a typed JSON root, and ugltf
+builds its document from a mutable copy of the JSON. All start with immutable GLB bytes. This measures
+the cost of getting names, including the copy required for in-place parsing. The probe runs outside CI.
+
+| Input | Inlay (µs) | gltf-rs (µs) | ugltf 0.0.1-beta (µs) |
+| --- | ---: | ---: | ---: |
+| 128 primitives | 15.65 | 69.58 | 93.66 |
+| 300 packed | 2.59 | 8.02 | 13.29 |
+| 60,000 packed | 2.70 | 8.27 | 13.49 |
+| 60,000 strided | 2.76 | 8.25 | 13.68 |
+| 22.36 MB | 139.97 | 366.50 | 653.54 |
+| 30.15 MB | 209.24 | 541.47 | 984.38 |
+
+## Version 0.3
+
+### Synthetic geometry
 
 The [harness](../benches/geometry.rs) used the pinned Rust 1.95 toolchain. Each cell gives Inlay and gltf-rs microseconds per operation. Lower is faster. The two large inputs use the same positions and differ in stride.
 
@@ -23,7 +94,7 @@ positions at 60,000 vertices. For the packed model, peak live heap during the ed
 output, 1.64 MB for direct output and 0.06 MB with a sink. The model and the replacement points were prepared
 before measurement.
 
-## Consumer cross-check
+### Consumer cross-check
 
 A separate optimized Windows probe used a common nightly-2026-10-05 toolchain for both libraries alongside
 the host, with 15 rotating batches and no file I/O in the measured region. Only the timings are recorded.
