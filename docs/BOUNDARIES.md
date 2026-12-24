@@ -33,5 +33,6 @@ fixture tests ship independently of authoring and runtime features.
 
 ## What ships
 
-The Cargo package contains source, examples, synthetic tests, benchmarks, Cargo metadata, the README, license and subject documentation. Local fixtures,
+The Cargo package contains source, examples, tests, benchmarks, Cargo metadata, the README, changelog, license,
+subject documentation, two optional interoperability scripts and a pinned sample manifest. Local fixtures,
 captures, host adapters and credentials stay outside the package. Registry publishing is disabled.

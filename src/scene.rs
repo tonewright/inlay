@@ -3,7 +3,7 @@
 
 //! Ordered scene facts. No coordinate conversion, evaluation, welding or renaming.
 use serde_json::Value;
-use crate::{Parsed, ReadError, invalid, budget, DEFAULT_DECODE_BYTES};
+use crate::{Parsed, ReadError, invalid, budget};
 
 type Result<T> = std::result::Result<T, ReadError>;
 
@@ -59,9 +59,11 @@ pub struct Primitive {
     pub targets: usize,
 }
 
-fn floats(v: &Value, path: &str) -> Result<Vec<f32>> {
+fn floats(v: &Value, path: &str, limit: usize) -> Result<Vec<f32>> {
     let bad = || invalid(path, "expected finite numeric array");
-    v.as_array().ok_or_else(bad)?.iter().map(|n| n.as_f64()
+    let numbers = v.as_array().ok_or_else(bad)?;
+    budget(numbers.len(), 4, limit)?;
+    numbers.iter().map(|n| n.as_f64()
         .map(|x| x as f32).filter(|x| x.is_finite()).ok_or_else(bad)).collect()
 }
 
@@ -135,7 +137,7 @@ impl Parsed<'_> {
                 skin: n.get("skin").map(|v| index(v, skins, &path)).transpose()?,
                 parent: parents[i],
                 transform: transform(n, &path)?,
-                weights: n.get("weights").map(|v| floats(v, &path)).transpose()?,
+                weights: n.get("weights").map(|v| floats(v, &path, self.limits.decoded_bytes)).transpose()?,
             })
         }).collect()
     }
@@ -143,7 +145,7 @@ impl Parsed<'_> {
     /// Return the stored mesh-level default weights, if present.
     pub fn mesh_weights(&self, mesh: usize) -> Result<Option<Vec<f32>>> {
         let m = array(self.document(), "meshes")?.get(mesh).ok_or_else(|| invalid("/meshes", "missing mesh"))?;
-        m.get("weights").map(|v| floats(v, &format!("/meshes/{mesh}/weights"))).transpose()
+        m.get("weights").map(|v| floats(v, &format!("/meshes/{mesh}/weights"), self.limits.decoded_bytes)).transpose()
     }
 
     /// True if an animation track is present, without evaluating it.
@@ -154,6 +156,7 @@ impl Parsed<'_> {
         let nodes = array(self.document(), "nodes")?.len();
         let joints = array(&self.document["skins"][skin], "joints")?;
         if joints.is_empty() { return Err(invalid("/skins", "missing joints")); }
+        budget(joints.len(), std::mem::size_of::<usize>(), self.limits.decoded_bytes)?;
         joints.iter().map(|j| index(j, nodes, "/skins/joints")).collect()
     }
 
@@ -181,7 +184,7 @@ impl Parsed<'_> {
     pub fn attribute_f32<const N: usize>(&self, mesh: usize, primitive: usize, name: &str) -> Result<Vec<[f32; N]>> {
         let a = self.attribute(mesh, primitive, name)?;
         if a.width() != N { return Err(invalid(name, "unexpected attribute width")); }
-        budget(a.count(), N*4, DEFAULT_DECODE_BYTES)?;
+        budget(a.count(), N*4, self.limits.decoded_bytes)?;
         let mut out = vec![[0.; N]; a.count()];
         a.floats(0..a.count(), &mut out)?;
         if !out.iter().flatten().all(|v| v.is_finite()) { return Err(invalid(name, "nonfinite attribute")); }

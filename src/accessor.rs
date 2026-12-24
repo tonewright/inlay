@@ -20,6 +20,7 @@ const FLOAT: u64 = 5126;
 
 /// One accessor, resolved against the binary chunk.
 pub struct Accessor<'a> {
+    pub(crate) limit: usize,
     count: usize,
     width: usize,
     component: u64,
@@ -38,12 +39,7 @@ struct Sparse<'a> {
 }
 
 pub(crate) fn size_of(component: u64) -> Result<usize, ReadError> {
-    Ok(match component {
-        BYTE | UNSIGNED_BYTE => 1,
-        SHORT | UNSIGNED_SHORT => 2,
-        UNSIGNED_INT | FLOAT => 4,
-        other => return Err(ReadError::Malformed(format!("component type {other}"))),
-    })
+    crate::Component::try_from(component).map(crate::Component::bytes)
 }
 
 pub(crate) use crate::layout::{byte_field, number, span, laid, width_of};
@@ -155,7 +151,12 @@ impl<'a> Accessor<'a> {
             }
             None => None,
         };
-        Ok(Accessor { count, width, component, normalized, bytes, stride, aligned, sparse })
+        Ok(Accessor { limit: crate::DEFAULT_DECODE_BYTES, count, width, component, normalized, bytes, stride, aligned, sparse })
+    }
+
+    pub(crate) fn limited(mut self, limits: crate::Limits) -> Self {
+        self.limit = limits.decoded_bytes;
+        self
     }
 
     /// Element `i`'s component `c` as a float, normalized integers scaled as glTF defines.
@@ -334,12 +335,12 @@ impl<'a> Accessor<'a> {
 
     /// Every element's components as floats, in order, a sparse accessor's moved elements laid over its base.
     pub fn values(&self) -> Result<Vec<f32>, ReadError> {
-        self.values_with_limit(crate::DEFAULT_DECODE_BYTES)
+        self.values_with_limit(self.limit)
     }
 
-    /// Expand into a contiguous array only when it fits in the given byte budget.
+    /// Expand into a contiguous array within both the reader budget and this call’s byte budget.
     pub fn values_with_limit(&self, bytes: usize) -> Result<Vec<f32>, ReadError> {
-        crate::budget(self.count, self.width * 4, bytes)?;
+        crate::budget(self.count, self.width * 4, bytes.min(self.limit))?;
         fn all<const W: usize>(a: &Accessor<'_>) -> Vec<f32> {
             let mut out = vec![[0.0f32; W]; a.count];
             a.floats(0..a.count, &mut out).expect("exact accessor length");
@@ -390,14 +391,20 @@ impl<'a> Accessor<'a> {
         Ok(())
     }
 
-    /// Visit changes on a sparse zero-based accessor. Return None for dense or mixed storage.
-    pub fn moved<T>(&self, mut keep: impl FnMut(u32, [f32; 3]) -> Option<T>) -> Option<Vec<T>> {
-        let sparse = self.sparse.as_ref()?;
-        if !self.bytes.is_empty() {
-            return None;
-        }
-        let element = self.width * size_of(self.component).ok()?;
-        let isize = size_of(sparse.index_component).ok()?;
+    /// Collect changes on a sparse zero-based accessor. None means mixed or dense storage,
+    /// or insufficient output budget. Use [Self::try_moved] to distinguish the latter.
+    pub fn moved<T>(&self, keep: impl FnMut(u32, [f32; 3]) -> Option<T>) -> Option<Vec<T>> {
+        self.try_moved(keep).ok().flatten()
+    }
+
+    /// Check the maximum stored result size before visiting sparse deltas.
+    /// Return None for dense or mixed storage. Allocations inside the callback are caller-owned.
+    pub fn try_moved<T>(&self, mut keep: impl FnMut(u32, [f32; 3]) -> Option<T>) -> Result<Option<Vec<T>>, ReadError> {
+        let Some(sparse) = self.sparse.as_ref() else { return Ok(None); };
+        if !self.bytes.is_empty() { return Ok(None); }
+        crate::budget(sparse.count, std::mem::size_of::<T>(), self.limit)?;
+        let element = self.width * size_of(self.component)?;
+        let isize = size_of(sparse.index_component)?;
         let mut out = Vec::with_capacity(sparse.count);
         if sparse.index_component == UNSIGNED_INT && self.component == FLOAT && self.width == 3 {
             for (at, raw) in sparse.indices.as_chunks::<4>().0.iter().zip(sparse.values.as_chunks::<12>().0) {
@@ -406,7 +413,7 @@ impl<'a> Accessor<'a> {
                     out.push(kept);
                 }
             }
-            return Some(out);
+            return Ok(Some(out));
         }
         for k in 0..sparse.count {
             let at = &sparse.indices[k * isize..];
@@ -424,7 +431,7 @@ impl<'a> Accessor<'a> {
                 out.push(kept);
             }
         }
-        Some(out)
+        Ok(Some(out))
     }
 }
 

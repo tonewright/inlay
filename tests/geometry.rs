@@ -3,7 +3,7 @@
 
 //! Synthetic geometry, byte preservation and malformed input.
 
-use inlay::{Bin, Parsed, bin::{ARRAY_BUFFER, FLOAT, UNSIGNED_INT}, glb};
+use inlay::{Bin, Parsed, bin::ARRAY_BUFFER, Component, Dimensions, glb};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
@@ -12,17 +12,16 @@ fn make() -> Parsed<'static> {
     let mut primitives = Vec::new();
     for piece in 0..2 {
         let v = bin.view_f32(3 * 4, Some(ARRAY_BUFFER), |out|
-            out.copy_from_slice(&[0.,0.,0.,9., 1.,0.,0.,8., 0.,1.,0.,7.]));
-        bin.views[v]["byteStride"] = json!(16);
-        let pos = bin.accessor(v, FLOAT, "VEC3", 3);
+            out.copy_from_slice(&[0.,0.,0.,9., 1.,0.,0.,8., 0.,1.,0.,7.])).unwrap();
+        bin.set_stride(v, 16).unwrap();
+        let pos = bin.accessor(v, Component::F32, Dimensions::Vec3, 3, 0).unwrap();
         bin.bound(pos, &[0.;3], &[1.,1.,0.]).unwrap();
-        let attr = bin.accessor(v, FLOAT, "SCALAR", 3);
-        bin.accessors[attr]["byteOffset"] = json!(12);
+        let attr = bin.accessor(v, Component::F32, Dimensions::Scalar, 3, 12).unwrap();
         let id = if piece == 0 {
-            bin.floats("VEC4", 4, 3, |out| out.copy_from_slice(&[42.,0.,0.,0., 4.,0.,0.,0., 42.,0.,0.,0.]))
+            bin.floats(Dimensions::Vec4, 3, |out| out.copy_from_slice(&[42.,0.,0.,0., 4.,0.,0.,0., 42.,0.,0.,0.])).unwrap()
         } else {
-            let at = bin.view_u32(3, Some(ARRAY_BUFFER), |out| out.copy_from_slice(&[33, 2, 1]));
-            bin.accessor(at, UNSIGNED_INT, "SCALAR", 3)
+            let at = bin.view_u32(3, Some(ARRAY_BUFFER), |out| out.copy_from_slice(&[33, 2, 1])).unwrap();
+            bin.accessor(at, Component::U32, Dimensions::Scalar, 3, 0).unwrap()
         };
         let idx = bin.indices(3, &[0,1,2]).unwrap();
         let morph = bin.morph(3, &[(1, [0.1, 0.2, 0.3])]).unwrap();
@@ -30,7 +29,7 @@ fn make() -> Parsed<'static> {
             "indices":idx,"targets":[{"POSITION":morph}]}));
     }
     let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bin.byte_length()}],
-        "accessors":bin.accessors, "bufferViews":bin.views, "nodes":[{"mesh":0,"name":"Node"}],
+        "accessors":bin.accessors(), "bufferViews":bin.views(), "nodes":[{"mesh":0,"name":"Node"}],
         "meshes":[{"name":"Mesh","primitives":primitives,"extras":{"team":{"tag":"kept"}}}]});
     Parsed::built(Cow::Owned(doc), bin.into_pieces())
 }
@@ -170,13 +169,12 @@ fn interleaved_primitives_stream_in_byte_order_and_preserve_signed_zero() {
     let mut b = Bin::default();
     let v = b.view_f32(18, Some(ARRAY_BUFFER), |out| {
         for (i, n) in out.iter_mut().enumerate() { *n = i as f32; }
-    });
-    b.views[v]["byteStride"] = json!(24);
-    b.accessor(v, FLOAT, "VEC3", 3);
-    b.accessor(v, FLOAT, "VEC3", 3);
-    b.accessors[1]["byteOffset"] = json!(12);
+    }).unwrap();
+    b.set_stride(v, 24).unwrap();
+    b.accessor(v, Component::F32, Dimensions::Vec3, 3, 0).unwrap();
+    b.accessor(v, Component::F32, Dimensions::Vec3, 3, 12).unwrap();
     let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
-        "accessors":b.accessors,"bufferViews":b.views,
+        "accessors":b.accessors(),"bufferViews":b.views(),
         "meshes":[{"primitives":[{"attributes":{"POSITION":1}},{"attributes":{"POSITION":0}}]}]});
     let source = Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap();
     let parse = || Parsed::of(&source).unwrap();

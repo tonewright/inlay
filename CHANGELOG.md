@@ -1,0 +1,26 @@
+# Changelog
+
+**Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
+
+## 0.5.0
+
+- Use `Limits` to cap input JSON, numeric results and validation work. Check `Accessor::try_moved` for explicit budget failures.
+- Build with typed `Component` and `Dimensions` values. Invalid lengths, offsets, nonfinite fills, index layouts, sparse view strides and invalid rebases now fail before committing the edit.
+- Inspect underlying I/O errors through `ReadError::Io` or `Error::source`. Update exhaustive matches and builder calls using the [migration guide](docs/VALIDATION.md#upgrading-from-04).
+- Run [six small workflows](examples/workflows.rs) and independent comparisons with pinned Khronos GLBs and Blender. The `Parsed` position and morph interfaces are unchanged.
+
+## 0.4.0
+
+- Added optional `Editable` for JSON-only changes, borrowed `glb::Frame` output and batched interleaved writes.
+
+## 0.3.0
+
+- Introduced `GeometryReader`, checked differential benchmarks, coverage reporting and round-trip fuzzing.
+
+## 0.2.0
+
+- Added core validation, metadata, sparse morph editing and streaming output.
+
+## 0.1.0
+
+- Extracted shared GLB storage and checked position editing.

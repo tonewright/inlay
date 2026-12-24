@@ -20,6 +20,15 @@ strictly increasing and within the accessor. Sparse logical counts may exceed th
 Bound input sizes in the caller. See [validation](VALIDATION.md) and [allocation limits](PERFORMANCE.md).
 MAT2, MAT3, decompression and external resources are outside this version.
 
+## Constructing a model
+
+Use `Bin::floats` for packed attributes. For interleaved records fill a view, call `set_stride` in bytes
+and attach each typed accessor at its own byte offset. A view's stride is fixed once attached. The builder
+checks record sizes, finite float fills, alignment and index layouts. Encoded `raw` bytes remain opaque.
+Use `views()` and `accessors()` when constructing the JSON tables, then validate the finished model.
+Unknown extension payloads can remain in untouched files. Geometry changes reject declared extensions
+and extension-bearing primitive or view layouts because private references may alias the edited bytes.
+
 ## Vertex identity
 
 Pass the attribute name explicitly. IDs may be unsigned scalars or the first lane of a scalar or VEC4 float32 attribute.

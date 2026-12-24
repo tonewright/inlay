@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use serde_json::{json, Map, Value};
 
-use crate::{ReadError, invalid};
+use crate::{Component, Dimensions, ReadError, invalid};
 use crate::chunk::{Chunk, Piece};
 
 /// Unsigned 8-bit components.
@@ -56,16 +56,36 @@ pub struct Bin<'a> {
     words: Vec<u32>,
     done: Vec<Piece<'a>>,
     before: usize,
+    attached: Vec<bool>,
     /// Buffer view records in output order.
-    pub views: Vec<Value>,
+    pub(crate) views: Vec<Value>,
     /// Accessor records in output order.
-    pub accessors: Vec<Value>,
+    pub(crate) accessors: Vec<Value>,
 }
 
 impl<'a> Bin<'a> {
-    /// Reserve storage for approximately this many bytes.
-    pub fn with_capacity(bytes: usize) -> Bin<'a> {
-        Bin { words: Vec::with_capacity(bytes / 4), ..Bin::default() }
+    /// Reserve storage for approximately this many bytes, subject to the GLB maximum.
+    pub fn with_capacity(bytes: usize) -> Result<Self, ReadError> {
+        let mut bin = Self::default();
+        bin.reserve(bytes)?;
+        Ok(bin)
+    }
+
+    /// View records in buffer order. Call [Self::set_stride] before creating interleaved accessors.
+    pub fn views(&self) -> &[Value] { &self.views }
+
+    /// Accessor records in insertion order. Use [Self::bound] to set extrema.
+    pub fn accessors(&self) -> &[Value] { &self.accessors }
+
+    fn room(&self, bytes: usize) -> Result<(), ReadError> {
+        crate::glb::length(0, self.byte_length().saturating_add(bytes))
+            .map_err(|e| invalid("/buffers", e.to_string()))?;
+        Ok(())
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReadError> {
+        self.room(bytes)?;
+        self.words.try_reserve(bytes.div_ceil(4)).map_err(|e| invalid("/buffers", e.to_string()))
     }
 
     /// The chunk's length in bytes.
@@ -99,7 +119,7 @@ impl<'a> Bin<'a> {
                 Piece::Bytes(bytes) => Piece::Bytes(Cow::Owned(bytes.into_owned())),
             })
             .collect();
-        Bin { words: self.words, done, before: self.before, views: self.views, accessors: self.accessors }
+        Bin { words: self.words, done, before: self.before, attached: self.attached, views: self.views, accessors: self.accessors }
     }
 
     fn offset(&self) -> usize {
@@ -114,71 +134,129 @@ impl<'a> Bin<'a> {
         }
     }
 
-    fn grow(&mut self, words: usize) -> &mut [u32] {
+    fn grow(&mut self, bytes: usize, target: Option<u32>) -> Result<&mut [u32], ReadError> {
+        if bytes == 0 || !matches!(target, None | Some(ARRAY_BUFFER | ELEMENT_ARRAY_BUFFER)) {
+            return Err(invalid("/bufferViews", "empty view or invalid target"));
+        }
+        self.reserve(bytes)?;
         let at = self.words.len();
-        self.words.resize(at + words, 0);
-        &mut self.words[at..]
+        self.words.resize(at + bytes.div_ceil(4), 0);
+        Ok(&mut self.words[at..])
     }
 
-    /// A view of `count` floats, filled by `fill`.
-    pub fn view_f32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [f32])) -> usize {
+    /// Fill a nonempty view of finite floats. Invalid data leaves the view table unchanged.
+    pub fn view_f32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [f32])) -> Result<usize, ReadError> {
         let offset = self.offset();
-        let words = self.grow(count);
-        fill(&mut bytemuck::cast_slice_mut::<_, f32>(words)[..count]);
-        self.push_view(offset, count * 4, target)
+        let start = self.words.len();
+        let raw = bytemuck::cast_slice_mut::<_, f32>(self.grow(count.saturating_mul(4), target)?);
+        fill(raw);
+        if raw.iter().any(|v| !v.is_finite()) {
+            self.words.truncate(start);
+            return Err(invalid("/bufferViews", "nonfinite float"));
+        }
+        Ok(self.push_view(offset, count * 4, target))
     }
 
-    /// A view of `count` u32s, filled by `fill`.
-    pub fn view_u32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u32])) -> usize {
+    /// Fill a nonempty view of u32 components. Reject invalid targets and oversized views.
+    pub fn view_u32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u32])) -> Result<usize, ReadError> {
         let offset = self.offset();
-        fill(self.grow(count));
-        self.push_view(offset, count * 4, target)
+        fill(self.grow(count.saturating_mul(4), target)?);
+        Ok(self.push_view(offset, count * 4, target))
     }
 
-    /// A view of `count` u16s, filled by `fill`, padded to four bytes.
-    pub fn view_u16(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u16])) -> usize {
+    /// Fill a nonempty view of u16 components. Pad the payload to four bytes.
+    pub fn view_u16(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u16])) -> Result<usize, ReadError> {
         let offset = self.offset();
-        let words = self.grow(count.div_ceil(2));
+        let words = self.grow(count.saturating_mul(2), target)?;
         fill(&mut bytemuck::cast_slice_mut::<_, u16>(words)[..count]);
-        self.push_view(offset, count * 2, target)
+        Ok(self.push_view(offset, count * 2, target))
     }
 
-    /// A view over bytes already encoded.
-    pub fn raw(&mut self, data: &'a [u8]) -> usize {
+    /// Borrow a nonempty, pre-encoded payload. Reject sizes beyond the GLB limit.
+    pub fn raw(&mut self, data: &'a [u8]) -> Result<usize, ReadError> {
+        if data.is_empty() { return Err(invalid("/bufferViews", "empty view")); }
+        self.room(data.len())?;
         let offset = self.offset();
         self.seal();
         self.before += data.len().next_multiple_of(4);
         self.done.push(Piece::Bytes(Cow::Borrowed(data)));
-        self.push_view(offset, data.len(), None)
+        Ok(self.push_view(offset, data.len(), None))
     }
 
-    /// A view over the bytes the view `at` of `document` holds in its binary chunk `bytes`, with its stride and target;
-    /// none where it lies in another buffer or past the chunk.
+    /// Borrow a source view and retain its target and stride. Invalid or external views return None.
     pub fn copied_view(&mut self, document: &Value, bytes: impl Into<Chunk<'a>>, at: usize) -> Option<usize> {
         let view = document["bufferViews"].get(at)?;
-        let (start, length) = (view["byteOffset"].as_u64().unwrap_or(0) as usize, view["byteLength"].as_u64()? as usize);
-        if view["buffer"].as_u64().unwrap_or(0) != 0 {
+        let start = crate::accessor::byte_field(view, "byteOffset").ok()?;
+        let length = usize::try_from(view["byteLength"].as_u64()?).ok()?;
+        if view["buffer"] != 0 || view.get("target").is_some_and(|v| v != ARRAY_BUFFER && v != ELEMENT_ARRAY_BUFFER) {
             return None;
         }
-        let made = self.raw(bytes.into().at(start..start.checked_add(length)?)?);
-        for key in ["byteStride", "target"] {
-            if let Some(v) = view.get(key) {
-                self.views[made][key] = v.clone();
+        if let Some(stride) = view.get("byteStride") {
+            let stride = stride.as_u64()?;
+            if !stride.is_multiple_of(4) || !(4..=252).contains(&stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
+                return None;
             }
+        }
+        let end = start.checked_add(length)?;
+        if let Some(buffers) = document.get("buffers") {
+            let buffer = buffers.as_array()?.first()?;
+            if buffer.get("uri").is_some() || end as u64 > buffer["byteLength"].as_u64()? { return None; }
+        }
+        let made = self.raw(bytes.into().at(start..end)?).ok()?;
+        for key in ["byteStride", "target"] {
+            if let Some(v) = view.get(key) { self.views[made][key] = v.clone(); }
         }
         Some(made)
     }
 
-    /// An accessor over `view`.
-    pub fn accessor(&mut self, view: usize, component: u32, kind: &str, count: usize) -> usize {
-        self.accessors.push(json!({ "bufferView": view, "componentType": component, "count": count, "type": kind }));
-        self.accessors.len() - 1
+    /// Set the byte stride of a new vertex view before attaching accessors.
+    pub fn set_stride(&mut self, view: usize, stride: usize) -> Result<(), ReadError> {
+        let v = self.views.get_mut(view).ok_or_else(|| invalid("/bufferViews", "missing view"))?;
+        if !(4..=252).contains(&stride) || !stride.is_multiple_of(4) || v["target"] == ELEMENT_ARRAY_BUFFER
+            || self.attached[view] {
+            return Err(invalid("/bufferViews/byteStride", "invalid stride or view already in use"));
+        }
+        v["byteStride"] = json!(stride);
+        Ok(())
     }
 
-    /// A vertex attribute of `count` elements of `width` floats each.
-    pub fn floats(&mut self, kind: &str, width: usize, count: usize, fill: impl FnOnce(&mut [f32])) -> usize {
-        let view = self.view_f32(count * width, Some(ARRAY_BUFFER), fill);
-        self.accessor(view, FLOAT, kind, count)
+    /// Attach an accessor at a byte offset within a view. Check alignment, stride and the last record.
+    pub fn accessor(&mut self, view: usize, component: Component, kind: Dimensions, count: usize,
+        offset: usize) -> Result<usize, ReadError> {
+        let v = self.views.get(view).ok_or_else(|| invalid("/bufferViews", "missing view"))?;
+        let width = component.bytes() * kind.width();
+        let stride = v["byteStride"].as_u64().map_or(width, |n| n as usize);
+        let end = offset.saturating_add(count.saturating_sub(1).saturating_mul(stride)).saturating_add(width);
+        if v["target"] == ARRAY_BUFFER && (!offset.is_multiple_of(4) || !stride.is_multiple_of(4)) {
+            return Err(invalid("/accessors", "misaligned vertex attribute"));
+        }
+        if v["target"] == ELEMENT_ARRAY_BUFFER && (kind != Dimensions::Scalar
+            || !matches!(component, Component::U8 | Component::U16 | Component::U32)) {
+            return Err(invalid("/accessors", "expected unsigned scalar indices"));
+        }
+        if count == 0 || !offset.is_multiple_of(component.bytes()) || width > stride
+            || end > v["byteLength"].as_u64().unwrap_or(0) as usize {
+            return Err(invalid("/accessors", "empty, misaligned or out-of-range accessor"));
+        }
+        let mut a = json!({"bufferView":view, "componentType":component as u32, "count":count, "type":kind.as_str()});
+        if offset != 0 { a["byteOffset"] = json!(offset); }
+        self.attached[view] = true;
+        self.accessors.push(a);
+        Ok(self.accessors.len() - 1)
+    }
+
+    /// Fill a packed, finite float32 attribute. The shape determines the component count.
+    ///
+    /// ```
+    /// use inlay::{Bin, Dimensions};
+    /// let mut bin = Bin::default();
+    /// let id = bin.floats(Dimensions::Vec3, 1, |xyz| xyz[2] = 2.0)?;
+    /// assert_eq!(bin.accessors()[id]["type"], "VEC3");
+    /// # Ok::<(), inlay::ReadError>(())
+    /// ```
+    pub fn floats(&mut self, kind: Dimensions, count: usize, fill: impl FnOnce(&mut [f32])) -> Result<usize, ReadError> {
+        let view = self.view_f32(count.saturating_mul(kind.width()), Some(ARRAY_BUFFER), fill)?;
+        self.accessor(view, Component::F32, kind, count, 0)
     }
 
     /// A primitive's triangle corners, in shorts where its `vertices` all fit one and in words otherwise.
@@ -188,11 +266,11 @@ impl<'a> Bin<'a> {
             return Err(invalid("/indices", "expected complete triangles with in-range vertex indices"));
         }
         if vertices <= u16::MAX as usize {
-            let view = self.view_u16(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.iter_mut().zip(corners).for_each(|(o, &i)| *o = i as u16));
-            Ok(self.accessor(view, UNSIGNED_SHORT, "SCALAR", corners.len()))
+            let view = self.view_u16(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.iter_mut().zip(corners).for_each(|(o, &i)| *o = i as u16))?;
+            self.accessor(view, Component::U16, Dimensions::Scalar, corners.len(), 0)
         } else {
-            let view = self.view_u32(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.copy_from_slice(corners));
-            Ok(self.accessor(view, UNSIGNED_INT, "SCALAR", corners.len()))
+            let view = self.view_u32(corners.len(), Some(ELEMENT_ARRAY_BUFFER), |out| out.copy_from_slice(corners))?;
+            self.accessor(view, Component::U32, Dimensions::Scalar, corners.len(), 0)
         }
     }
 
@@ -210,16 +288,20 @@ impl<'a> Bin<'a> {
             return Err(invalid("/attributes", "invalid weights, expected unit sum"));
         }
         let count = joints.len() / width;
-        for set in 0..width / 4 {
+        let narrow: Vec<_> = (0..width / 4).map(|set| wide == JointWidth::Narrowest &&
+            joints.chunks_exact(width).all(|row| row[set*4..set*4+4].iter().all(|&j| j <= 255))).collect();
+        let stride = narrow.iter().map(|&small| if small { 20usize } else { 24 }).fold(0, usize::saturating_add);
+        self.reserve(count.saturating_mul(stride))?;
+        for (set, small) in narrow.into_iter().enumerate() {
             let quad = |v: usize| -> [u16; 4] { joints[v * width + set * 4..][..4].try_into().expect("four joints a set") };
-            let at = if wide == JointWidth::Narrowest && (0..count).all(|v| quad(v).iter().all(|&j| j <= u8::MAX as u16)) {
-                let view = self.view_u32(count, Some(ARRAY_BUFFER), |out| each_vertex(out, |v| [u32::from_le_bytes(quad(v).map(|j| j as u8))]));
-                self.accessor(view, UNSIGNED_BYTE, "VEC4", count)
+            let at = if small {
+                let view = self.view_u32(count, Some(ARRAY_BUFFER), |out| each_vertex(out, |v| [u32::from_le_bytes(quad(v).map(|j| j as u8))]))?;
+                self.accessor(view, Component::U8, Dimensions::Vec4, count, 0)?
             } else {
-                let view = self.view_u16(count * 4, Some(ARRAY_BUFFER), |out| each_vertex(out, quad));
-                self.accessor(view, UNSIGNED_SHORT, "VEC4", count)
+                let view = self.view_u16(count * 4, Some(ARRAY_BUFFER), |out| each_vertex(out, quad))?;
+                self.accessor(view, Component::U16, Dimensions::Vec4, count, 0)?
             };
-            let weighed = self.floats("VEC4", 4, count, |out| each_vertex(out, |v| -> [f32; 4] { weights[v * width + set * 4..][..4].try_into().expect("four weights a set") }));
+            let weighed = self.floats(Dimensions::Vec4, count, |out| each_vertex(out, |v| -> [f32; 4] { weights[v * width + set * 4..][..4].try_into().expect("four weights a set") }))?;
             attributes.insert(format!("JOINTS_{set}"), json!(at));
             attributes.insert(format!("WEIGHTS_{set}"), json!(weighed));
         }
@@ -232,8 +314,8 @@ impl<'a> Bin<'a> {
         if matrices.is_empty() || matrices.iter().flatten().any(|v| !v.is_finite()) {
             return Err(invalid("/inverseBindMatrices", "expected finite matrices"));
         }
-        let view = self.view_f32(matrices.len() * 16, None, |out| out.copy_from_slice(matrices.as_flattened()));
-        Ok(self.accessor(view, FLOAT, "MAT4", matrices.len()))
+        let view = self.view_f32(matrices.len() * 16, None, |out| out.copy_from_slice(matrices.as_flattened()))?;
+        self.accessor(view, Component::F32, Dimensions::Mat4, matrices.len(), 0)
     }
 
     /// Sets an accessor's bounds, which glTF requires of `POSITION` and animation inputs.
@@ -255,11 +337,12 @@ impl<'a> Bin<'a> {
             || moved.iter().any(|(i, v)| *i as usize >= vertices || v.iter().any(|x| !x.is_finite())) {
             return Err(invalid("/sparse", "expected finite, strictly increasing in-range deltas"));
         }
+        self.reserve(moved.len().saturating_mul(16))?;
         let indices = self.view_u32(moved.len(), None, |out| {
             for (slot, (at, _)) in out.iter_mut().zip(moved) {
                 *slot = *at;
             }
-        });
+        })?;
         let every = moved.len() >= vertices;
         let mut min = if every { [f32::INFINITY; 3] } else { [0.0f32; 3] };
         let mut max = if every { [f32::NEG_INFINITY; 3] } else { [0.0f32; 3] };
@@ -271,7 +354,9 @@ impl<'a> Bin<'a> {
                     max[axis] = max[axis].max(delta[axis]);
                 }
             }
-        });
+        })?;
+        self.attached[indices] = true;
+        self.attached[values] = true;
         self.accessors.push(json!({
             "componentType": FLOAT,
             "count": vertices,
@@ -289,7 +374,8 @@ impl<'a> Bin<'a> {
 
     /// Appends `part`, whose views and accessors number from zero, without copying
     /// its data, and returns the index its first accessor now has.
-    pub fn append(&mut self, part: Bin<'a>) -> usize {
+    pub fn append(&mut self, part: Bin<'a>) -> Result<usize, ReadError> {
+        self.room(part.byte_length())?;
         self.seal();
         let (bytes, views, accessors) = (self.before, self.views.len(), self.accessors.len());
         self.before += part.byte_length();
@@ -297,6 +383,7 @@ impl<'a> Bin<'a> {
         if !part.words.is_empty() {
             self.done.push(Piece::Words(Cow::Owned(part.words)));
         }
+        self.attached.extend(part.attached);
         for mut view in part.views {
             view["byteOffset"] = json!(view["byteOffset"].as_u64().unwrap_or(0) as usize + bytes);
             self.views.push(view);
@@ -314,7 +401,7 @@ impl<'a> Bin<'a> {
             }
             self.accessors.push(accessor);
         }
-        accessors
+        Ok(accessors)
     }
 
     fn push_view(&mut self, offset: usize, length: usize, target: Option<u32>) -> usize {
@@ -323,11 +410,10 @@ impl<'a> Bin<'a> {
             view["target"] = json!(target);
         }
         self.views.push(view);
+        self.attached.push(false);
         self.views.len() - 1
     }
 }
-
-
 
 fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [T; W]) {
     for (k, slot) in out.as_chunks_mut::<W>().0.iter_mut().enumerate() {
@@ -335,18 +421,28 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
     }
 }
 
-/// Shifts every accessor index `mesh` names by `base`.
-pub fn rebase(mesh: &mut Value, base: usize) {
-    let shift = |v: &mut Value| {
-        if let Some(at) = v.as_u64() {
-            *v = json!(at as usize + base);
+/// Shift all accessor references in a mesh. Invalid indices leave the mesh unchanged.
+pub fn rebase(mesh: &mut Value, base: usize) -> Result<(), ReadError> {
+    let bad = || invalid("/meshes/primitives", "invalid accessor reference or offset");
+    let mut changes = Vec::new();
+    let primitives = mesh.get_mut("primitives").and_then(Value::as_array_mut).ok_or_else(bad)?;
+    for primitive in primitives {
+        if primitive.get("attributes").is_none() { return Err(bad()); }
+        for (key, field) in primitive.as_object_mut().ok_or_else(bad)? {
+            match key.as_str() {
+                "attributes" => changes.extend(field.as_object_mut().ok_or_else(bad)?.values_mut()),
+                "indices" => changes.push(field),
+                "targets" => for target in field.as_array_mut().ok_or_else(bad)? {
+                    changes.extend(target.as_object_mut().ok_or_else(bad)?.values_mut());
+                },
+                _ => (),
+            }
         }
-    };
-    for primitive in mesh["primitives"].as_array_mut().into_iter().flatten() {
-        primitive["attributes"].as_object_mut().into_iter().flat_map(|a| a.values_mut()).for_each(shift);
-        if let Some(indices) = primitive.get_mut("indices") {
-            shift(indices);
-        }
-        primitive.get_mut("targets").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut).flat_map(|t| t.values_mut()).for_each(shift);
     }
+    let base = base as u64;
+    if changes.iter().any(|v| v.as_u64().and_then(|i| i.checked_add(base)).is_none_or(|i| i > u32::MAX as u64)) {
+        return Err(bad());
+    }
+    for v in changes { *v = json!(v.as_u64().unwrap() + base); }
+    Ok(())
 }

@@ -5,27 +5,45 @@
 Inlay changes vertex positions while preserving vertex order, custom data, skin weights and morph deltas.
 It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
 
+## Start here
+
+Run `cargo run --locked --example workflows` with Rust 1.95.0. The [example](examples/workflows.rs) builds a
+skinned triangle and checks six operations in memory. It reads positions and indices, reads custom IDs,
+edits positions, appends a morph, renames a mesh and streams an edit with explicit limits.
+Use `cargo run --locked --example triangle -- target/triangle` to inspect three actual GLBs.
+
+| Choose Inlay for | Choose [gltf-rs](https://docs.rs/gltf/1.4.1/gltf/) for |
+| --- | --- |
+| A GLB with one embedded buffer | A general glTF loader, including JSON files and external resources |
+| Checked edits to dense XYZ with byte preservation outside the edit | A typed scene graph, materials, cameras and texture traversal |
+| Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
+| Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
+
+Version 0.5 changes builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
+and [changelog](CHANGELOG.md) before updating. For files from other authors, bound input length and use
+`Parsed::of_with_limits` followed by `validate`. A full glTF schema check is separate.
+
 ## Benchmarks against gltf-rs
 
-Inlay 0.4 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
+The recorded comparison uses Inlay 0.5 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
 Times are median microseconds over 15 alternating batches on Windows with Rust 1.95. Lower is faster.
 
 | Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
 | --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 3.60 | 8.57 | 2.38× |
-| Open and read positions | 79.12 | 324.78 | 4.10× |
-| Read positions from an existing index | 67.42 | 330.99 | 4.91× |
-| Read triangle indices | 22.10 | 86.86 | 3.93× |
-| Expand a sparse morph | 23.74 | 287.07 | 12.09× |
-| Assemble a GLB in a new vector | 491.02 | 497.45 | 1.01× |
-| Assemble into a reused vector | 65.81 | 66.49 | 1.01× |
+| Parse editable JSON and rename a mesh | 6.47 | 15.65 | 2.42× |
+| Open and read positions | 173.29 | 471.18 | 2.72× |
+| Read positions from an existing index | 160.64 | 459.71 | 2.86× |
+| Read triangle indices | 48.87 | 197.48 | 4.04× |
+| Expand a sparse morph | 65.19 | 367.43 | 5.64× |
+| Assemble a GLB in a new vector | 528.71 | 540.12 | 1.02× |
+| Assemble into a reused vector | 146.47 | 146.06 | 1.00× |
 
 The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
 `GeometryReader`. Both writers receive identical encoded chunks. Assembly was close across runs.
-On two larger models gltf-rs led by up to 4%. If the destination accepts slices, `glb::Frame` can
+In the 0.4 tests on two larger models gltf-rs led by up to 4%. If the destination accepts slices, `glb::Frame` can
 supply the file without allocating an output vector.
 
-A separate read-only comparison collected the same mesh names from this fixture in 2.76 µs with
+A separate 0.4 read-only comparison collected the same mesh names from this fixture in 2.76 µs with
 `Metadata`, 8.25 µs with gltf-rs and 13.68 µs with ugltf 0.0.1-beta. The parsers build different
 representations. See the [benchmark record](docs/BENCHMARKS.md) for other sizes and tradeoffs.
 
@@ -78,7 +96,7 @@ live heap. See [measurements and limitations](docs/PERFORMANCE.md).
 
 ## Build and integrate
 
-Use the pinned Rust toolchain on little-endian Windows or Linux. Run `cargo test --locked` from a clean checkout.
+Use the pinned Rust toolchain on little-endian Windows, Linux or macOS. Run `cargo test --locked` from a clean checkout.
 A consumer with read access to this repository can pin a reviewed revision in its Cargo manifest.
 
 ```toml
@@ -90,6 +108,6 @@ The default `editable` feature provides a sonic-rs JSON tree. Set `default-featu
 it out. Checked geometry edits and the existing serde_json `Parsed` API work in either configuration.
 
 Keep one revision across direct and transitive consumers. Check with `cargo tree --locked -i inlay`.
-See [ownership](docs/BOUNDARIES.md), [roadmap](ROADMAP.md), [contributing](CONTRIBUTING.md) and [provenance](docs/PROVENANCE.md).
+See [ownership](docs/BOUNDARIES.md), [roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md), [contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) and [provenance](docs/PROVENANCE.md).
 
 [GPL-3.0-or-later](LICENSE). No game or author assets are included.

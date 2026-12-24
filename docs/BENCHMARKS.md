@@ -2,6 +2,26 @@
 
 **Status — record · 2026-12-24.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
 
+## Version 0.5
+
+The Windows run on an Intel Core i9-13900KF used the same compiler, alternating batches and fixtures
+as 0.4. Machine load differed across runs. Compare libraries within each cell, in microseconds per
+operation, Inlay / gltf-rs.
+
+| Operation | 300 packed | 60,000 packed | 60,000 strided |
+| --- | ---: | ---: | ---: |
+| Parse and rename | 9.78 / 24.67 | 6.64 / 16.13 | 6.47 / 15.65 |
+| Open and read positions | 11.67 / 18.47 | 125.97 / 463.15 | 173.29 / 471.18 |
+| Read indexed positions | 0.56 / 2.38 | 111.98 / 452.91 | 160.64 / 459.71 |
+| Read triangle indices | 0.51 / 1.09 | 43.71 / 189.59 | 48.87 / 197.48 |
+| Expand sparse morph | 0.30 / 1.92 | 57.51 / 359.45 | 65.19 / 367.43 |
+| Assemble fresh | 0.34 / 0.34 | 284.19 / 283.06 | 528.71 / 540.12 |
+| Assemble reused | 0.17 / 0.17 | 76.46 / 74.91 | 146.47 / 146.06 |
+
+The 128-primitive fixture took 75.83 / 141.96 µs to parse and rename and 111.79 / 137.24 µs to open and
+collect positions. The large strided fixture kept the same peak heap for streaming all positions
+(96,368 bytes) and one 720,000-byte allocation for reading them. The borrowed frame allocated nothing.
+
 ## Version 0.4
 
 The Windows run used an Intel Core i9-13900KF and Rust 1.95.0. Each cell gives median Inlay / gltf-rs

@@ -21,6 +21,24 @@
 
 No native game export, real garment, Blender run, timing result or production dependency switch is claimed.
 
+## Independent inputs in 0.5
+
+The [interoperability test](../tests/interoperability.rs) compares names, node references, parent links,
+skin palettes, inverse binds, positions, UVs and triangle indices with gltf-rs when those fields occur.
+It also verifies original bytes and identical position edits on eligible meshes.
+
+1. Run `python tools/corpus.py` from the repository root. The [manifest](../tools/corpus.sha256)
+   pins 12 binary samples from [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2).
+   Check each upstream model's license before redistribution. Downloads stay in `target/corpus`.
+2. Run `cargo test --locked --test interoperability -- --ignored khronos`. All samples must pass.
+3. Run `python tools/blender.py` with Blender on PATH or supply the executable path as the first argument.
+   Two factory-startup processes export and import a synthetic triangle. Inlay translates local X by
+   0.25 units. The final coordinates must agree to six decimal places and the winding must survive.
+
+The 12 samples passed on Windows. Blender 4.5.9 and 5.1.2 both passed. An isolated Cadenza 3d94ea5
+build with the editor feature disabled passed reference validation and 257 control states. The corrected,
+controls and standalone outputs matched the consumer's reference bytes. The live consumer pin was unchanged.
+
 ## 0.2 follow-up
 
 The same six synthetic cases reproduced the results above. An isolated Cadenza 8020076 adapter also passed

@@ -59,6 +59,7 @@ can still be unsuitable for editing. A file with shared position storage is one 
 | `Malformed` | Inspect framing and required fields. |
 | `Unsupported` | Choose another representation or keep the source read-only. |
 | `Limit` | Use a smaller range or an explicit output budget where available. |
+| `ValidationLimit` | Inspect the aggregate geometry workload before raising the validation ceiling. |
 | `Io` | Report the failed read or write and discard partial output. |
 
 ## Add a position morph
@@ -72,10 +73,43 @@ Use `target_names` and `morph_positions` to read the result. For sparse data wit
 visits stored entries, which may themselves be zero. For mixed or dense data use `floats` with a reusable slice.
 The [runnable example](../examples/triangle.rs) builds a skinned model and writes all three stages.
 
+## Handling large inputs
+
+Set `Limits` when calling `Parsed::of_with_limits`, `GeometryReader::of_with_limits`,
+`Metadata::of_with_limits` or `Editable::of_with_limits`. The default JSON and aggregate validation
+limits are unrestricted. Choose explicit ceilings for files from untrusted sources.
+
+| Limit | When it applies |
+| --- | --- |
+| `json_bytes` | All readers check the padded chunk size before parsing. `Metadata::read` accepts this limit directly. |
+| `decoded_bytes` | Per numeric result, default 256 MiB. Includes dense arrays, returned indices, joint and weight sets, inverse binds, weight arrays and sparse collection capacity. Caller-provided range slices remain usable. |
+| `validation_elements` | `Parsed::validate_storage` counts every logical accessor row, including implicit sparse zeros. `validate` also counts index rows and paired skin rows per primitive reference. Both check again after mutable access. |
+
+The file, JSON tree, tables, edit buffers, caller allocations and output GLB can coexist. These limits
+do not bound total memory. Limit file size and CPU time separately. Block validation also keeps the
+existing safety ceiling of 256 MiB of equivalent dense work per index or skin stream.
+
+## Upgrading from 0.4
+
+The five checked position operations, `Parsed::of`, `Parsed::validated`, `json_chunk` and morph
+append keep their signatures. The builder and error changes require source updates.
+
+| Before | In 0.5 |
+| --- | --- |
+| `bin.floats("VEC3", 3, n, fill)` | `bin.floats(Dimensions::Vec3, n, fill)?` |
+| `bin.accessor(view, FLOAT, "VEC3", n)` | `bin.accessor(view, Component::F32, Dimensions::Vec3, n, byte_offset)?` |
+| Mutate `bin.views` and `bin.accessors` | Call `set_stride` before attaching accessors. Inspect records through `views()` and `accessors()`. |
+| Infallible builder calls | Propagate `Result` from `with_capacity`, `view_f32`, `view_u32`, `view_u16`, `raw`, `append` and `bin::rebase`. |
+| `ReadError::Io(String)` | Inspect `std::io::Error`. Use a wildcard arm for the non-exhaustive enum. `Clone`, `PartialEq` and unwind safety traits are no longer guaranteed. |
+
+`values_with_limit` now observes the tighter of the reader and call budgets. Raise `decoded_bytes` at
+construction to decode a larger result. `moved` returns `None` if collecting all stored results would
+exceed the budget. Use `try_moved` to distinguish that error from mixed or dense storage.
+See the [triangle builder](../examples/triangle.rs) and [workflows](../examples/workflows.rs).
+
 ## Upgrading from 0.1
 
 The five position methods keep their signatures. `Accessor::values`, `Bin::indices`, `Bin::influences`,
 `Bin::bound`, `Bin::morph`, `bin::number` and `bin::numbers` now return `Result`. `Bin::inverse_binds`
 takes a slice of matrices and returns `Result`. Match the new error variants. Use `Parsed::view`,
-`Parsed::accessor` and `Parsed::bin` in place of low-level span and storage internals. Low-level builder fills
-still trust your component counts and data. Validate the assembled model before publishing it.
+`Parsed::accessor` and `Parsed::bin` in place of low-level span and storage internals. Raw payloads and custom semantics remain caller-owned. Validate the assembled model before publishing it.

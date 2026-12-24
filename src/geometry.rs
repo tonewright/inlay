@@ -27,7 +27,7 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
     if a.width() != 1 || !a.integral() || a.normalized() {
         return Err(invalid(path, "invalid index format"));
     }
-    budget(a.count(), 4, DEFAULT_DECODE_BYTES)?;
+    budget(a.count(), 4, if output.is_some() { a.limit } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output { out.reserve_exact(a.count()); }
     let restart = match a.component_type() { 5121 => 255, 5123 => 65535, _ => u32::MAX };
     let mut ids = [0; 1024];
@@ -46,7 +46,7 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
 pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: usize,
     path: &str, mut output: Option<&mut InfluenceSet>) -> Result<()> {
     if !check_joints(j, w, n) { return Err(invalid(path, "invalid joint or weight layout")); }
-    budget(n, 24, DEFAULT_DECODE_BYTES)?;
+    budget(n, 24, if output.is_some() { j.limit } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output {
         out.joints.reserve_exact(n);
         out.weights.reserve_exact(n);
@@ -69,6 +69,13 @@ pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: 
             out.joints.extend(ids.iter().map(|v| v.map(|j| j as u16)));
             out.weights.extend_from_slice(weights);
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_bind(a: &Accessor<'_>, n: usize, skin: usize) -> Result<()> {
+    if a.component_type() != 5126 || a.width() != 16 || a.count() < n {
+        return Err(invalid(format!("/skins/{skin}/inverseBindMatrices"), "invalid bind matrices"));
     }
     Ok(())
 }
@@ -125,10 +132,8 @@ impl Parsed<'_> {
             invalid(format!("/skins/{skin}/joints"), "missing joints"))?.len();
         let Some(id) = value.get("inverseBindMatrices") else { return Ok(None) };
         let a = self.accessor(number(id, "inverseBindMatrices")?)?;
-        if a.component_type() != 5126 || a.width() != 16 || a.count() < n {
-            return Err(invalid(format!("/skins/{skin}/inverseBindMatrices"), "invalid bind matrices"));
-        }
-        budget(n, 64, DEFAULT_DECODE_BYTES)?;
+        check_bind(&a, n, skin)?;
+        budget(n, 64, self.limits.decoded_bytes)?;
         let mut values = vec![[0.; 16]; n];
         a.floats(0..n, &mut values)?;
         if !values.iter().flatten().all(|v| v.is_finite()) { return Err(invalid("/skins", "nonfinite inverse bind matrices")); }

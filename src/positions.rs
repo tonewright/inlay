@@ -141,7 +141,7 @@ pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Acce
 
 fn collect(accessors: &[crate::Accessor<'_>]) -> Result<Vec<[f32; 3]>> {
     let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count()));
-    crate::budget(total, 12, crate::DEFAULT_DECODE_BYTES)?;
+    crate::budget(total, 12, accessors[0].limit)?;
     let mut out = vec![[0.; 3]; total];
     let mut at = 0;
     for a in accessors {
@@ -297,19 +297,18 @@ impl<'a> Parsed<'a> {
 
     fn emit_positions<W: std::io::Write>(mut self, mesh: usize, points: &[[f32;3]], make: impl FnOnce(usize) -> Result<W>) -> Result<W> {
         let mut edits = self.prepare(mesh,points)?;
-        let io = |e:std::io::Error| ReadError::Io(e.to_string());
         if let Some(data) = self.original {
             let mut out = make(data.len())?;
-            out.write_all(data).map_err(io)?;
+            out.write_all(data)?;
             return Ok(out);
         }
         let json = self.json_text()?;
         let source = self.bin().whole();
-        let mut out = make(crate::glb::length(json.len(), source.len()).map_err(io)?)?;
+        let mut out = make(crate::glb::length(json.len(), source.len())?)?;
         edits.sort_unstable_by_key(|(span, _)| span.bytes.start);
         crate::glb::write_payload(&mut out, &json, source.len(), |out| {
             write_edits(out, &source, &edits)
-        }).map_err(io)?;
+        })?;
         Ok(out)
     }
 }

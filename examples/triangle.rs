@@ -3,21 +3,28 @@
 
 //! Write three validated GLBs to a caller-supplied scratch folder.
 use std::{borrow::Cow, error::Error, fs, path::PathBuf};
-use inlay::{Bin, Parsed, bin::JointWidth};
+use inlay::{Bin, Dimensions, Parsed, bin::JointWidth};
 use serde_json::{json, Map};
 
 /// Assemble a skinned triangle from local coordinates, using column-major inverse binds.
-pub fn triangle() -> Parsed<'static> {
+pub fn triangle() -> Parsed<'static> { build(None) }
+
+/// Construct the same triangle with a custom float32 vertex identity stream.
+pub fn build(ids: Option<[f32; 3]>) -> Parsed<'static> {
     let mut b = Bin::default();
     let mut attrs = Map::new();
-    let pos = b.floats("VEC3", 3, 3, |out| out.copy_from_slice(&[0., 0., 0., 1., 0., 0., 0., 1., 0.]));
+    let pos = b.floats(Dimensions::Vec3, 3, |out| out.copy_from_slice(&[0., 0., 0., 1., 0., 0., 0., 1., 0.])).unwrap();
     b.bound(pos, &[0.; 3], &[1., 1., 0.]).unwrap();
     attrs.insert("POSITION".into(), json!(pos));
     b.influences(&mut attrs, &[0; 12], &[1., 0., 0., 0.].repeat(3), 4, JointWidth::Narrowest).unwrap();
     let corners = b.indices(3, &[0, 1, 2]).unwrap();
     let bind = b.inverse_binds(&[[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]]).unwrap();
+    if let Some(ids) = ids {
+        let id = b.floats(Dimensions::Scalar, ids.len(), |out| out.copy_from_slice(&ids)).unwrap();
+        attrs.insert("_VERTEX_ID".into(), json!(id));
+    }
     let doc = json!({"asset": {"version":"2.0"}, "buffers": [{"byteLength": b.byte_length() }],
-        "bufferViews": b.views, "accessors": b.accessors, "scene": 0, "scenes": [{"nodes": [0, 1] }],
+        "bufferViews": b.views(), "accessors": b.accessors(), "scene": 0, "scenes": [{"nodes": [0, 1] }],
         "nodes": [{"mesh": 0, "skin": 0, "name":"Panel"}, {"name":"Root"}],
         "skins": [{"joints": [1], "inverseBindMatrices": bind }],
         "meshes": [{"name":"Panel", "primitives": [{"attributes": attrs, "indices": corners }] }] });

@@ -90,7 +90,7 @@ fn reject_invalid_indices_weights_and_layouts_even_when_unused() {
 fn sparse_length_is_independent_of_storage_and_dense_output_is_bounded() {
     let mut b = Bin::default();
     let id = b.morph(4096, &[(123, [1.; 3])]).unwrap();
-    let doc = json!({"asset": {"version":"2.0"}, "buffers": [{"byteLength": 16 }], "bufferViews": b.views, "accessors": b.accessors });
+    let doc = json!({"asset": {"version":"2.0"}, "buffers": [{"byteLength": 16 }], "bufferViews": b.views(), "accessors": b.accessors() });
     let p = Parsed::built(Cow::Owned(doc), b.into_pieces());
     p.validate().unwrap();
     let a = p.accessor(id).unwrap();
@@ -113,11 +113,11 @@ fn builders_never_narrow_bad_corners_or_partial_skin_data() {
     for weights in [vec![0.; 4], vec![0.5; 4], vec![1.; 3], vec![f32::NAN; 4]] {
         assert!(b.influences(&mut attrs, &[0; 4], &weights, 4, JointWidth::Shorts).is_err());
     }
-    assert_eq!((b.views.len(), b.accessors.len(), attrs.len(), b.byte_length()), (0, 0, 0, 0));
+    assert_eq!((b.views().len(), b.accessors().len(), attrs.len(), b.byte_length()), (0, 0, 0, 0));
     let narrow = b.indices(65535, &[0, 1, 65534]).unwrap();
     let wide = b.indices(65536, &[0, 1, 65535]).unwrap();
-    assert_eq!(b.accessors[narrow]["componentType"], 5123);
-    assert_eq!(b.accessors[wide]["componentType"], 5125);
+    assert_eq!(b.accessors()[narrow]["componentType"], 5123);
+    assert_eq!(b.accessors()[wide]["componentType"], 5125);
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn bad_sparse_indices_are_rejected_on_input() {
         bin.morph(4, &[(0, [1.; 3]), (1, [2.; 3])]).unwrap();
         let mut bytes = bin.pieces().flatten().copied().collect::<Vec<_>>();
         bytes[..8].copy_from_slice(bytemuck::cast_slice(&pair));
-        let doc = json!({"accessors": bin.accessors, "bufferViews": bin.views });
+        let doc = json!({"accessors": bin.accessors(), "bufferViews": bin.views() });
         assert!(inlay::Accessor::of(&doc, &bytes, 0).is_err());
     }
 }
@@ -170,7 +170,7 @@ fn sparse_windows_compose_without_dropping_boundary_indices() {
     let moved: Vec<_> = (0..n as u32).step_by(3).map(|i| (i, [i as f32, 1., 2.])).collect();
     b.morph(n, &moved).unwrap();
     let doc = json!({"asset": {"version":"2.0"}, "buffers": [{"byteLength": b.byte_length() }],
-        "bufferViews": b.views, "accessors": b.accessors });
+        "bufferViews": b.views(), "accessors": b.accessors() });
     let p = Parsed::built(Cow::Owned(doc), b.into_pieces());
     let a = p.accessor(0).unwrap();
     for width in [1, 3, 7, 256, 1024, 2051] {

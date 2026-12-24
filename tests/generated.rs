@@ -3,7 +3,7 @@
 
 //! Reproducible, bounded layout and mutation tests. Increase INLAY_CASES for extended runs.
 
-use inlay::{Bin, Parsed, bin::{ARRAY_BUFFER, FLOAT}, bounds};
+use inlay::{Bin, Parsed, bin::ARRAY_BUFFER, Component, Dimensions, bounds};
 use serde_json::json;
 use std::borrow::Cow;
 
@@ -24,14 +24,13 @@ fn generated_edits_preserve_all_other_bytes_and_sparse_deltas() {
             for (record, point) in raw.chunks_mut(width).zip(&data) {
                 record[offset..offset+3].copy_from_slice(point);
             }
-        });
-        b.views[view]["byteStride"] = json!(width * 4);
-        let pos = b.accessor(view, FLOAT, "VEC3", n);
-        b.accessors[pos]["byteOffset"] = json!(offset * 4);
+        }).unwrap();
+        b.set_stride(view, width * 4).unwrap();
+        let pos = b.accessor(view, Component::F32, Dimensions::Vec3, n, offset * 4).unwrap();
         let (lo, hi) = bounds(&data).unwrap();
         b.bound(pos, &lo, &hi).unwrap();
         let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
-            "accessors":b.accessors,"bufferViews":b.views,
+            "accessors":b.accessors(),"bufferViews":b.views(),
             "meshes":[{"extras":{"custom":seed},"primitives":[{"attributes":{"POSITION":pos}}]}]});
         let bytes = Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap();
         let mut p = Parsed::validated(&bytes).unwrap();

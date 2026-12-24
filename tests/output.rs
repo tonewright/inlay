@@ -4,7 +4,7 @@
 //! Preservation, buffering and container boundaries.
 
 use std::{borrow::Cow, io::{self, Write}};
-use inlay::{Bin, Parsed, glb::{self, Frame}, bin::{ARRAY_BUFFER, FLOAT}};
+use inlay::{Bin, Parsed, glb::{self, Frame}, bin::ARRAY_BUFFER, Component, Dimensions};
 use serde_json::json;
 
 #[test]
@@ -110,15 +110,14 @@ fn dense_interleaved_edits_batch_across_block_boundaries() {
     let n = 6_003;
     for width in [6, 7, 8, 11, 59, 63] {
         let mut b = Bin::default();
-        let v = b.view_f32(n * width, Some(ARRAY_BUFFER), |raw| raw.fill(0.125));
-        b.views[v]["byteStride"] = json!(width * 4);
+        let v = b.view_f32(n * width, Some(ARRAY_BUFFER), |raw| raw.fill(0.125)).unwrap();
+        b.set_stride(v, width * 4).unwrap();
         for lane in [width-3, 0] {
-            let a = b.accessor(v, FLOAT, "VEC3", n);
-            b.accessors[a]["byteOffset"] = json!(lane * 4);
+            let a = b.accessor(v, Component::F32, Dimensions::Vec3, n, lane * 4).unwrap();
             b.bound(a, &[0.125;3], &[0.125;3]).unwrap();
         }
         let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
-            "accessors":b.accessors,"bufferViews":b.views,
+            "accessors":b.accessors(),"bufferViews":b.views(),
             "meshes":[{"primitives":[{"attributes":{"POSITION":0}},{"attributes":{"POSITION":1}}]}]});
         let file = Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap();
         let parse = || Parsed::validated(&file).unwrap();

@@ -14,6 +14,7 @@ use crate::chunk::{Chunk, Held, Piece};
 
 /// A `.glb`'s document and binary chunk.
 pub struct Parsed<'a> {
+    pub(crate) limits: crate::Limits,
     pub(crate) document: Cow<'a, Value>,
     pub(crate) bin: Held<'a>,
     pub(crate) original: Option<&'a [u8]>,
@@ -23,14 +24,20 @@ pub struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     /// The `.glb` whose bytes are `data`; refused where they are not a glTF 2 binary.
     pub fn of(data: &'a [u8]) -> Result<Parsed<'a>, ReadError> {
+        Self::of_with_limits(data, crate::Limits::default())
+    }
+
+    /// Apply the padded JSON byte limit before parsing. Geometry readers retain the output budget.
+    pub fn of_with_limits(data: &'a [u8], limits: crate::Limits) -> Result<Parsed<'a>, ReadError> {
         let (json, bin) = parts(data)?;
+        limits.json(json)?;
         let document = decode(json, bin)?;
-        Ok(Parsed { document: Cow::Owned(document), bin: Held::Whole(Cow::Borrowed(bin)), original: Some(data), original_json: Some(json) })
+        Ok(Parsed { limits, document: Cow::Owned(document), bin: Held::Whole(Cow::Borrowed(bin)), original: Some(data), original_json: Some(json) })
     }
 
     /// Assemble a document from trusted, four-byte-aligned pieces. Each view must fit a single piece.
     pub fn built(document: Cow<'a, Value>, pieces: Vec<Piece<'a>>) -> Parsed<'a> {
-        Parsed { document, bin: Held::pieces(pieces), original: None, original_json: None }
+        Parsed { limits: crate::Limits::default(), document, bin: Held::pieces(pieces), original: None, original_json: None }
     }
 
     /// The glTF document.
@@ -52,7 +59,7 @@ impl<'a> Parsed<'a> {
 
     /// Accessor `at`, resolved against the binary chunk.
     pub fn accessor(&self, at: usize) -> Result<Accessor<'_>, ReadError> {
-        Accessor::of(&self.document, self.bin(), at)
+        Accessor::of(&self.document, self.bin(), at).map(|a| a.limited(self.limits))
     }
 
     /// Buffer view `view`'s bytes, as an image's are held.
@@ -70,11 +77,10 @@ impl<'a> Parsed<'a> {
     /// Stream a GLB to a caller-owned writer without allocating an output file in memory.
     /// If writing fails, discard the partial output. Unchanged files use their original bytes.
     pub fn write_to(&self, out: &mut impl std::io::Write) -> Result<(), ReadError> {
-        let io=|e:std::io::Error|ReadError::Io(e.to_string());
-        if let Some(data)=self.original {return out.write_all(data).map_err(io);}
+        if let Some(data)=self.original {return out.write_all(data).map_err(ReadError::Io);}
         let json=self.json_text()?;
         let bin=self.bin();
-        crate::glb::write(out,&json,bin.len(),bin.runs()).map_err(io)
+        crate::glb::write(out,&json,bin.len(),bin.runs()).map_err(ReadError::Io)
     }
 
     /// The `.glb` it reads as, in one buffer.
@@ -101,7 +107,7 @@ impl<'a> Parsed<'a> {
         if ids.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
             return Err(ReadError::Malformed("vertex ID count differs from POSITION".into()));
         }
-        crate::budget(ids.count(), 4, crate::DEFAULT_DECODE_BYTES)?;
+        crate::budget(ids.count(), 4, self.limits.decoded_bytes)?;
         if ids.component_type() == 5126 && matches!(ids.width(), 1 | 4) {
             let mut values = vec![[0.0]; ids.count()];
             ids.floats(0..ids.count(), &mut values)?;

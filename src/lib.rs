@@ -7,6 +7,9 @@
 //! Use [Metadata] to inspect names, [GeometryReader] to extract mesh data,
 //! [Parsed::validated] to check geometry and [Parsed::of]
 //! for container checks alone. [Parsed::validate] checks a mutable model again after edits.
+//! Use [Limits] with [Parsed::of_with_limits] to bound JSON, decoded arrays and validation work.
+//! Build typed streams with [Bin], [Dimensions] and [Component]. With the default feature enabled,
+//! `Editable` offers JSON-only edits with a borrowed BIN. [glb::Frame] assembles encoded chunks.
 //! Use [Parsed::write_positions] to send a checked edit to a buffered writer.
 //!
 //! ```
@@ -32,6 +35,10 @@ mod parsed;
 pub mod editable;
 #[cfg(feature = "editable")]
 pub use editable::Editable;
+mod limits;
+pub use limits::Limits;
+mod format;
+pub use format::{Component, Dimensions};
 mod layout;
 mod reader;
 pub use reader::GeometryReader;
@@ -52,7 +59,8 @@ pub use chunk::Chunk;
 pub use parsed::{Parsed, chunks, json_chunk};
 
 /// Failure while reading, editing, constructing or writing a model.
-#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+#[derive(Debug)]
 pub enum ReadError {
     /// Not a glTF binary, or one that contradicts itself.
     Malformed(String),
@@ -72,8 +80,13 @@ pub enum ReadError {
         /// Maximum permitted number of bytes.
         limit: usize,
     },
-    /// A supplied reader or writer failed.
-    Io(String),
+    /// The logical validation workload exceeded the configured ceiling.
+    ValidationLimit {
+        /// Maximum number of elements and referenced rows.
+        limit: usize,
+    },
+    /// A supplied reader or writer failed. Inspect the original error with its kind and source.
+    Io(std::io::Error),
 }
 
 impl fmt::Display for ReadError {
@@ -81,6 +94,7 @@ impl fmt::Display for ReadError {
         match self {
             ReadError::Invalid { path, reason } => write!(f, "{path}: {reason}"),
             ReadError::Limit { requested, limit } => write!(f, "requested {requested} bytes, limit is {limit}"),
+            ReadError::ValidationLimit { limit } => write!(f, "validation exceeds {limit} elements"),
             ReadError::Io(message) => write!(f, "I/O error: {message}"),
             ReadError::Malformed(why) => write!(f, "not a readable glTF binary: {why}"),
             ReadError::Unsupported(what) => write!(f, "{what} is not supported"),
@@ -88,7 +102,15 @@ impl fmt::Display for ReadError {
     }
 }
 
-impl std::error::Error for ReadError {}
+impl std::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Self::Io(e) = self { Some(e) } else { None }
+    }
+}
+
+impl From<std::io::Error> for ReadError {
+    fn from(e: std::io::Error) -> Self { Self::Io(e) }
+}
 
 /// Default cap for each materialized numeric array, in bytes. Use range reads for larger arrays.
 pub const DEFAULT_DECODE_BYTES: usize = 256 * 1024 * 1024;

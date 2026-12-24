@@ -36,7 +36,13 @@ impl<'a> Editable<'a> {
     /// Parse all JSON values and check GLB framing, version and embedded buffer length.
     /// This does not validate accessor ranges, references or application-specific fields.
     pub fn of(bytes: &'a [u8]) -> Result<Self> {
+        Self::of_with_limits(bytes, crate::Limits::default())
+    }
+
+    /// Apply the padded JSON byte limit before parsing. Other limits apply only to geometry readers.
+    pub fn of_with_limits(bytes: &'a [u8], limits: crate::Limits) -> Result<Self> {
         let (json, bin) = parts(bytes)?;
+        limits.json(json)?;
         let document: Value = sonic_rs::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
         check(&document, bin.len())?;
         Ok(Self { document, original: Some(bytes), bin })
@@ -73,9 +79,8 @@ impl<'a> Editable<'a> {
 
     /// Stream to a caller-owned writer. Discard partial output on I/O failure.
     pub fn write_to(&self, out: &mut impl Write) -> Result<()> {
-        let io = |e: std::io::Error| ReadError::Io(e.to_string());
-        if let Some(data) = self.original { return out.write_all(data).map_err(io); }
-        Frame::new(&self.json()?, self.bin).map_err(io)?.write_to(out).map_err(io)
+        if let Some(data) = self.original { return out.write_all(data).map_err(ReadError::Io); }
+        Frame::new(&self.json()?, self.bin)?.write_to(out).map_err(ReadError::Io)
     }
 }
 

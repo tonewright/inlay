@@ -72,19 +72,25 @@ impl Metadata {
     /// Read exactly the first 20 bytes and the padded JSON block from a reader.
     /// Check the caller's byte limit before allocating. Leave the BIN header unread.
     pub fn read(mut reader: impl Read, max_json_bytes: usize) -> Result<Self, ReadError> {
-        let io = |e: std::io::Error| ReadError::Io(e.to_string());
         let mut header = [0u8; 20];
-        reader.read_exact(&mut header).map_err(io)?;
+        reader.read_exact(&mut header)?;
         let (_, len) = crate::parsed::header(&header)?;
         budget(len, 1, max_json_bytes)?;
         let mut json = vec![0; len];
-        reader.read_exact(&mut json).map_err(io)?;
+        reader.read_exact(&mut json)?;
         Self::decode(&json)
     }
 
     /// Read names from a complete in-memory GLB without copying its JSON or BIN blocks.
     pub fn of(bytes: &[u8]) -> Result<Self, ReadError> {
-        Self::decode(&bytes[crate::json_chunk(bytes)?])
+        Self::of_with_limits(bytes, crate::Limits::default())
+    }
+
+    /// Apply the padded JSON byte limit before parsing. Other limits apply only to geometry readers.
+    pub fn of_with_limits(bytes: &[u8], limits: crate::Limits) -> Result<Self, ReadError> {
+        let json = &bytes[crate::json_chunk(bytes)?];
+        limits.json(json)?;
+        Self::decode(json)
     }
 
     fn decode(json: &[u8]) -> Result<Self, ReadError> {

@@ -58,7 +58,7 @@ fn bounds(a: &Value, width: usize, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn hierarchy(model: &Parsed<'_>) -> Result<Vec<Option<usize>>> {
+fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Option<usize>>> {
     let d = model.document();
     let nodes = array(d, "nodes")?;
     let skins = array(d, "skins")?;
@@ -74,7 +74,10 @@ fn hierarchy(model: &Parsed<'_>) -> Result<Vec<Option<usize>>> {
             if !seen.insert(index(j, nodes.len(), &path)?) { return Err(invalid(path, "duplicate joint")); }
         }
         if let Some(root) = s.get("skeleton") { index(root, nodes.len(), &format!("/skins/{i}/skeleton"))?; }
-        model.inverse_bind_matrices(i)?;
+        if let Some(id) = s.get("inverseBindMatrices") {
+            let a = field(id, accessors, &format!("/skins/{i}/inverseBindMatrices"))?;
+            crate::geometry::check_bind(a, joints.len(), i)?;
+        }
     }
     for (i, n) in nodes.iter().enumerate() {
         let path = format!("/nodes/{i}");
@@ -209,15 +212,17 @@ impl<'a> Parsed<'a> {
     /// Weight-sum tolerances belong to consumers. Bounds are checked for shape and ordering only.
     /// This does not certify materials, animation semantics, extensions or authoring policy.
     pub fn validate(&self) -> Result<()> {
+        self.limits.validation(self.document(), true)?;
         let accessors = self.storage()?;
         let doc = self.document();
-        let palettes = hierarchy(self)?;
+        let palettes = hierarchy(self, &accessors)?;
         self.validate_meshes(doc, &palettes, &accessors)
     }
 
     /// Check the embedded buffer, every view and accessor, including sparse indices and
     /// mesh attribute references. Suitable before passing the document to a separate schema reader.
     pub fn validate_storage(&self) -> Result<()> {
+        self.limits.validation(self.document(), false)?;
         self.storage().map(drop)
     }
 

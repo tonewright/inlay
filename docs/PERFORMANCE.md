@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Status — record · 2026-12-24.** This guide describes the 0.4 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
+**Status — record · 2026-12-24.** This guide describes the 0.5 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
 
 ## Choose an output path
 
@@ -12,7 +12,7 @@
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
-| `Accessor::values` | Dense f32 output. `values_with_limit` accepts an explicit byte cap. The default 256 MiB cap applies per checked numeric output, not to total process memory. |
+| `Accessor::values` | Dense f32 output. `values_with_limit` can tighten the reader cap. The default 256 MiB cap applies per checked numeric output, not to total process memory. |
 | `with_positions` | Keeps the edited model available. The first changed position makes the BIN owned. Serializing to a vector later also allocates the output file. |
 | `positions_to_bytes` | Allocates a final vector and emits unchanged ranges and replacements directly. Packed records copy in bulk. Only the span between the first and last changed records needs patching. |
 | `write_positions` | Streams unchanged ranges directly and batches large interleaved edits in a reusable 32 KiB block. Use a buffered sink. Segmented builder input can require joining the pieces. |
@@ -26,7 +26,7 @@
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
 4. Record machine load, revision, toolchain and input sizes for comparisons. Host profiling should also compare peak working set and hashes for the complete operation.
 
-## Differential measurements in 0.4
+## Differential measurements in 0.5
 
 See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.
 

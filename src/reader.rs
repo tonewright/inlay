@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, ReadError>;
 /// }
 /// ```
 pub struct GeometryReader<'a> {
+    limits: crate::Limits,
     index: Index,
     bin: &'a [u8],
 }
@@ -86,7 +87,13 @@ impl Views for Index {
 impl<'a> GeometryReader<'a> {
     /// Index embedded geometry. Borrow the BIN and exclude final alignment bytes from all reads.
     pub fn of(bytes: &'a [u8]) -> Result<Self> {
+        Self::of_with_limits(bytes, crate::Limits::default())
+    }
+
+    /// Apply the padded JSON byte limit before parsing. Geometry readers retain the output budget.
+    pub fn of_with_limits(bytes: &'a [u8], limits: crate::Limits) -> Result<Self> {
         let (json, bin) = crate::parsed::parts(bytes)?;
+        limits.json(json)?;
         let Object(index) = serde_json::from_slice::<Object<Index>>(json).map_err(|e| ReadError::Malformed(e.to_string()))?;
         if index.asset.version != "2.0" {
             return Err(ReadError::Unsupported("asset version other than 2.0".into()));
@@ -96,7 +103,7 @@ impl<'a> GeometryReader<'a> {
             [b] if b.uri.is_none() && b.size <= bin.len() && bin.len() - b.size <= 3 => &bin[..b.size],
             _ => return Err(invalid("/buffers", "expected one embedded buffer matching BIN")),
         };
-        Ok(Self { index, bin })
+        Ok(Self { limits, index, bin })
     }
 
     /// Mesh names in storage order, with None for unnamed meshes.
@@ -107,7 +114,7 @@ impl<'a> GeometryReader<'a> {
     /// Resolve one accessor against the borrowed binary data. Reuse it for repeated range reads.
     pub fn accessor(&self, id: usize) -> Result<Accessor<'a>> {
         let a = self.index.accessors.get(id).ok_or_else(|| invalid("/accessors", format!("missing accessor {id}")))?;
-        Accessor::resolve(&self.index, self.bin.into(), id, a)
+        Accessor::resolve(&self.index, self.bin.into(), id, a).map(|a| a.limited(self.limits))
     }
 
     fn primitives(&self, mesh: usize) -> Result<&[Object<Primitive>]> {

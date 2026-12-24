@@ -154,14 +154,7 @@ pub(crate) struct Values {
 }
 
 pub(crate) fn width_of(kind: &str) -> Result<usize> {
-    Ok(match kind {
-        "SCALAR" => 1,
-        "VEC2" => 2,
-        "VEC3" => 3,
-        "VEC4" => 4,
-        "MAT4" => 16,
-        other => return Err(ReadError::Malformed(format!("accessor type {other}"))),
-    })
+    crate::Dimensions::try_from(kind).map(crate::Dimensions::width)
 }
 
 fn width<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error> {
