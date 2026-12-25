@@ -209,3 +209,54 @@ fn multiple_pieces_in_reverse_primitive_order_keep_padding() -> Result {
     assert_eq!(bytes,f.parsed().with_positions(0,&points)?.to_bytes()?);
     Ok(())
 }
+
+#[test]
+fn copied_view_extension_survives_ownership_and_nested_append_checks() -> Result {
+    let source = segmented(&[2,0,1],3,3);
+    let mut doc = source.document().clone();
+    doc["bufferViews"][1]["extensions"] = json!({"VENDOR_layout":{"buffer":0}});
+    let reader = source.parsed();
+    let mut copied = Bin::default();
+    let id = copied.copy_accessor(&doc,reader.bin(),1,&mut Default::default())?;
+    let mut part = Bin::default();
+    part.append(copied.into_owned())?;
+    let mut mesh = json!({"primitives":[{"attributes":{"POSITION":id}}]});
+    let original = mesh.clone();
+    let mut out = Bin::default();
+    out.raw(&[1,2,3])?;
+    let before = out.byte_length();
+    assert!(matches!(out.append_mesh(&mut mesh,part),Err(ReadError::Unsupported(_))));
+    assert_eq!(out.byte_length(),before);
+    assert_eq!(mesh,original);
+    Ok(())
+}
+
+#[test]
+fn late_morph_error_names_its_exact_local_reference() {
+    let mut dst = Bin::default();
+    let (source,mut mesh) = part(3,3);
+    mesh["primitives"][0]["targets"] = json!([{"POSITION":0},{"_A/B~C":1}]);
+    let err = dst.append_mesh(&mut mesh,source).unwrap_err();
+    assert!(matches!(err,ReadError::Invalid{path,..}
+        if path=="/primitives/0/targets/1/_A~1B~0C"));
+    assert!(dst.accessors().is_empty());
+}
+
+#[test]
+fn malformed_mesh_maps_and_extensions_are_rejected_before_append() {
+    let (mut dst,_) = part(3,3);
+    for (field, value, path) in [
+        ("attributes",json!({"POSITION":1}),"/primitives/0/attributes/POSITION"),
+        ("targets",json!({}),"/primitives/0/targets"),
+        ("targets",json!([{}]),"/primitives/0/targets/0"),
+    ] {
+        let (source,mut mesh) = part(3,3);
+        mesh["primitives"][0][field] = value;
+        let err = dst.append_mesh(&mut mesh,source).unwrap_err();
+        assert!(matches!(err,ReadError::Invalid{path:p,..} if p==path));
+    }
+    let (source,mut mesh) = part(3,3);
+    mesh["extensions"] = json!({"VENDOR_layout":{"accessor":0}});
+    assert!(matches!(dst.append_mesh(&mut mesh,source),Err(ReadError::Unsupported(_))));
+    assert_eq!(dst.accessors().len(),1);
+}

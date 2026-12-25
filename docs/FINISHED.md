@@ -57,7 +57,8 @@ A view must fit one piece. `Chunk::at` rejects reversed ranges and requests cros
 `append_mesh` checks local references in attributes, indices and morph targets, the rebased IDs and the combined binary size.
 On error the destination builder and mesh retain their previous contents. The local builder is consumed.
 Use core, unextended data. The operation rejects extensions on the mesh, primitives and incoming accessors.
-Check source view extensions before making a copy. `copied_view` carries stride and target only.
+It also rejects incoming parts copied from extended views, including after ownership conversion or another append.
+The lower-level `copied_view` carries stride and target only. Reference error paths start at the incoming mesh.
 Material IDs, extras, semantic meaning and scene references stay with the caller. Validate the complete model separately.
 The original `append` and `bin::rebase` remain useful for callers managing several meshes in one part.
 
