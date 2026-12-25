@@ -80,13 +80,16 @@ pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Acce
 fn collect(accessors: &[crate::Accessor<'_>]) -> Result<Vec<[f32; 3]>> {
     let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count()));
     crate::budget(total, 12, accessors[0].limit)?;
-    let mut out = vec![[0.; 3]; total];
-    let mut at = 0;
+
+    let mut out: Vec<[f32;3]> = Vec::with_capacity(total);
     for a in accessors {
-        a.floats(0..a.count(), &mut out[at..at + a.count()])?;
-        at += a.count();
+        if a.stride() == 12 && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(a.bytes) {
+            out.extend_from_slice(rows);
+        } else {
+            out.extend(a.bytes.chunks(a.stride()).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..12])));
+        }
     }
-    if !out.iter().flatten().all(|v| v.is_finite()) {
+    if out.iter().flatten().fold(false, |bad,v| bad | !v.is_finite()) {
         return Err(ReadError::Malformed("nonfinite positions".into()));
     }
     Ok(out)
@@ -167,6 +170,7 @@ impl<'a> Parsed<'a> {
             let mut high = [f32::NEG_INFINITY; 3];
             let mut min = low;
             let mut max = high;
+            let mut invalid = false;
             for (i, (record, p)) in bytes.chunks(s.stride).zip(replacement).enumerate() {
                 let v = bytemuck::pod_read_unaligned::<[f32; 3]>(&record[..12]);
                 if v.map(f32::to_bits) != p.map(f32::to_bits) {
@@ -174,15 +178,14 @@ impl<'a> Parsed<'a> {
                     last = i + 1;
                 }
                 for k in 0..3 {
-                    if !v[k].is_finite() || !p[k].is_finite() {
-                        return Err(ReadError::Malformed("nonfinite positions".into()));
-                    }
-                    low[k] = low[k].min(v[k]);
-                    high[k] = high[k].max(v[k]);
-                    min[k] = min[k].min(p[k]);
-                    max[k] = max[k].max(p[k]);
+                    invalid |= !v[k].is_finite() | !p[k].is_finite();
+                    if v[k] < low[k] { low[k] = v[k]; }
+                    if v[k] > high[k] { high[k] = v[k]; }
+                    if p[k] < min[k] { min[k] = p[k]; }
+                    if p[k] > max[k] { max[k] = p[k]; }
                 }
             }
+            if invalid { return Err(ReadError::Malformed("nonfinite positions".into())); }
             if last == 0 { continue; }
             self.original = None;
             if (low, high) != (min, max) {

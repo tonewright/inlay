@@ -12,4 +12,6 @@
 | Overtone · `6de201d6ee075ac7bc2cdd781d9bd939e0115edc` | Adapted portable binary writer tests to the checked builder. |
 | Cadenza · `8020076ac35b3ab388f4c2e75f4af873ad877fd7` | Adapted generic storage checks and sparse position-target append from `src/geometry.rs` and `src/shape.rs`. Kept policy, source digests and publishing in the consumer. |
 
+The 0.8 APIs adapt sampler, bind, morph and storage-table handling from Overtone `7beb39d9370d450e0c63218b507160778736da5e` and accessor preflight from Cadenza `dff220ed991045dc08e5a07cf9d8773255cf7031`. Both consumers retain their application policies.
+
 Contributions use [GPL-3.0-or-later](../LICENSE). The tests construct their own geometry.

@@ -24,7 +24,21 @@ fuzz_target!(|bytes: &[u8]| {
         let total = accessors.iter().try_fold(0u64, |sum, a| sum.checked_add(a["count"].as_u64()?));
         if total.is_none_or(|n| n > 65_536) { return; }
     }
-    if p.validate().is_err() { return; }
+    if let Ok(mut s)=p.samplers(0,65536) && s.load(0).is_ok() {
+        for property in [inlay::Property::Rotation,inlay::Property::Translation,inlay::Property::Weights(1)] {
+            if let Ok(t)=s.track(0,property) {
+                for k in t.keys() { assert!(k.value.iter().all(|v|v.is_finite())); }
+                let _=t.key_at(0.);
+            }
+        }
+    }
+    let Ok(geometry)=p.checked_geometry() else { return };
+    if let Ok(list)=geometry.primitives(0) && let Some(p)=list.first()
+        && let Some(a)=p.target(0,"POSITION") {
+        let mut rows=vec![[0.;3];a.count()];
+        a.visit_moved(|id,v| {rows[id as usize]=v;Ok(())}).unwrap();
+        assert_eq!(rows.as_flattened(),a.values().unwrap());
+    }
     let _ = p.validate_references();
     if let Ok(primitives) = p.primitives(0) && let Some(first) = primitives.first() {
         let bin = p.bin().whole();

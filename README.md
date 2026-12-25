@@ -19,7 +19,9 @@ Use `cargo run --locked --example triangle -- target/triangle` to inspect three 
 | Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
 | Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
 
-Version 0.7 adds [checked row transforms, streaming and animation channels](docs/VALIDATION.md#import-and-row-editing-in-07),
+Version 0.8 adds [reusable geometry checks, paired rows and typed animation tracks](docs/STREAMS.md).
+Builders can transfer storage tables with `Bin::finish`. Update `Channel` literals and patterns for its new `sampler` field.
+Version 0.7 introduced [checked row transforms, streaming and animation channels](docs/VALIDATION.md#import-and-row-editing-in-07),
 [direct skin output](docs/SKIN.md) and opt-in compact sparse morphs. The 0.6 API remains available.
 The library and its tests have no gltf-rs dependency. Only the standalone comparison workspace uses it.
 For projects on 0.4, version 0.5 changed builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
@@ -28,19 +30,19 @@ and [changelog](CHANGELOG.md) before updating. For files from other authors, bou
 
 ## Benchmarks against gltf-rs
 
-The recorded comparison uses Inlay 0.7 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
-Times are medians of three runs of 15 alternating batches on shared Windows hardware with Rust 1.95. Lower is faster.
+The recorded comparison uses Inlay 0.8 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
+Times are medians of five runs of 15 alternating batches on a shared Windows i9-13900KF pinned to one logical CPU with Rust 1.95. Lower is faster.
 
 | Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
 | --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 6.65 | 14.96 | 2.25× |
-| Open and read positions | 164.90 | 474.78 | 2.88× |
-| Read positions from an existing index | 146.62 | 449.40 | 3.07× |
-| Read triangle indices | 43.86 | 200.89 | 4.58× |
-| Expand a sparse morph | 64.38 | 362.79 | 5.64× |
-| Assemble a GLB in a new vector | 702.20 | 707.41 | 1.01× |
-| Assemble into a reused vector | 152.62 | 153.04 | 1.00× |
-| Prepare and wrap an owned BIN | 1129.44 | 1746.57 | 1.55× |
+| Parse editable JSON and rename a mesh | 3.85 | 8.59 | 2.23× |
+| Open and read positions | 80.33 | 370.63 | 4.61× |
+| Read positions from an existing index | 71.48 | 359.08 | 5.02× |
+| Read triangle indices | 26.21 | 95.69 | 3.65× |
+| Expand a sparse morph | 25.65 | 301.24 | 11.74× |
+| Assemble a GLB in a new vector | 464.85 | 465.95 | 1.00× |
+| Assemble into a reused vector | 81.61 | 82.06 | 1.01× |
+| Prepare and wrap an owned BIN | 751.14 | 1267.15 | 1.69× |
 
 The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
 `GeometryReader`. Borrowed chunk assembly was close overall and gltf-rs won some trials.

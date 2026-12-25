@@ -91,3 +91,14 @@ Seven paired Cadenza replay runs with the same expected output had median peak w
 
 These results apply to the measured operations. Sparse expansion and full validation have different costs.
 Typed metadata omits most fields, while the editable path retains the entire tree. Measure the layouts and edit patterns you actually ship.
+
+## Compare versions
+
+Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
+with full repository history. Each comparison builds the working tree and one pinned archive in the
+same release executable without default features. The two baselines are 0.6 with owned BIN assembly
+and the 0.7 consumer revision. No registry benchmark library or consumer checkout is needed.
+Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
+microseconds per operation. Parsing and validation return the BIN length after checking the fixture
+documents once. The last column divides historical time by current time. Use several runs on the same
+hardware and report variability. CI archives a single run per baseline as a diagnostic only.

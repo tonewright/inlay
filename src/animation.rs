@@ -8,6 +8,8 @@ use crate::{Parsed, ReadError, invalid, scene::{array,index}};
 /// A checked channel with accessor indices and a node target.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Channel<'a> {
+    /// Sampler index within the animation.
+    pub sampler: usize,
     /// Target node.
     pub node: usize,
     /// Translation, rotation, scale or weights, with glTF spelling.
@@ -54,8 +56,7 @@ impl Parsed<'_> {
         for s in samplers {
             let input = index(&s["input"],count,"/animations/samplers/input")?;
             let output = index(&s["output"],count,"/animations/samplers/output")?;
-            let interpolation = s.get("interpolation").map_or(Some("LINEAR"),|v| v.as_str()).ok_or_else(bad)?;
-            if !matches!(interpolation,"LINEAR"|"STEP"|"CUBICSPLINE") {return Err(bad());}
+            let interpolation = crate::Interpolation::read(s)?;
             for id in [input,output] {
                 if checks.checked.insert(id) {
                     let stream=self.accessor(id)?;
@@ -83,31 +84,26 @@ impl Parsed<'_> {
         }
         let mut result = Vec::with_capacity(channels.len());
         for channel in channels {
-            let (input,output,interpolation) = tracks[index(&channel["sampler"],tracks.len(),"/animations/sampler")?];
+            let sampler=index(&channel["sampler"],tracks.len(),"/animations/sampler")?;
+            let (input,output,interpolation) = tracks[sampler];
             let t=&channel["target"];
             let node=index(&t["node"],nodes.len(),"/animations/target/node")?;
             let path=t["path"].as_str().ok_or_else(bad)?;
             if !targets.insert((node,path)) {return Err(bad());}
             if path != "weights" && nodes[node].get("matrix").is_some() { return Err(bad()); }
             let value = &doc["accessors"][output];
-            if value["componentType"] != 5126 && !(matches!(path,"weights"|"rotation")
-                && value["normalized"] == true && matches!(value["componentType"].as_u64(), Some(5120..=5123))) {
+            let property = if path=="weights" {
+                let mesh=index(&nodes[node]["mesh"],array(doc,"meshes")?.len(),"/nodes/mesh")?;
+                crate::Property::Weights(array(&doc["meshes"][mesh]["primitives"][0],"targets")?.len())
+            } else {crate::Property::transform(path).ok_or_else(bad)?};
+            if !property.accepts(value["componentType"].as_u64().ok_or_else(bad)?,value["normalized"]==true) {
                 return Err(bad());
             }
-            let (kind,lanes) = match path {
-                "translation"|"scale"=>("VEC3",1),
-                "rotation"=>("VEC4",1),
-                "weights"=>{
-                    let mesh=index(&nodes[node]["mesh"],array(doc,"meshes")?.len(),"/nodes/mesh")?;
-                    let n=array(&doc["meshes"][mesh]["primitives"][0],"targets")?.len();
-                    ("SCALAR",n)
-                }
-                _=>return Err(bad()),
-            };
+            let (_,kind,lanes)=property.layout();
             let n=crate::accessor::number(&doc["accessors"][input]["count"],"input count")?;
-            let expected=n.checked_mul(lanes).and_then(|n| n.checked_mul(if interpolation=="CUBICSPLINE" {3} else {1})).ok_or_else(bad)?;
-            if doc["accessors"][output]["type"]!=kind || doc["accessors"][output]["count"]!=expected {return Err(bad());}
-            result.push(Channel{node,path,input,output,interpolation});
+            let expected=n.checked_mul(lanes).and_then(|n| n.checked_mul(interpolation.rows())).ok_or_else(bad)?;
+            if doc["accessors"][output]["type"]!=kind.as_str() || doc["accessors"][output]["count"]!=expected {return Err(bad());}
+            result.push(Channel{sampler,node,path,input,output,interpolation:interpolation.as_str()});
         }
         Ok(result)
     }

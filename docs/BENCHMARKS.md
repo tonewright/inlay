@@ -2,10 +2,14 @@
 
 **Status — record · 2026-12-25.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
 
+## 0.8 consumer and heap measurements
+
+The [README comparison](../README.md#benchmarks-against-gltf-rs) uses five paired runs. Visiting 4,616 nonzero deltas on a resolved sparse accessor used zero heap allocations.
+The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun both consumer baselines.
+
 ## 0.7 consumer and heap measurements
 
-The [README comparison](../README.md#benchmarks-against-gltf-rs) uses the median time per implementation
-from three paired runs. On the 60,000-vertex skin fixture the direct writer lowered measured peak live
+On the 60,000-vertex skin fixture the direct writer lowered measured peak live
 heap from 3,851,957 to 1,932,061 bytes. Visiting the skin stream used 62 bytes of peak heap versus
 1,440,062 for collection. These numbers exclude input data and application-owned results.
 Compact IDs saved 9,232 bytes for a single new 4,616-row target in a 60,000-vertex mesh.

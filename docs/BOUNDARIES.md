@@ -11,7 +11,8 @@
 | Inspect triangle attributes, edit weights and append joints | Inlay · [skin and triangle guide](SKIN.md) |
 | Check shared storage, apply positions and compare edits | Inlay · `positions` |
 | Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry`, `references` |
-| Check animation samplers, transform stored rows and reverse dense triangles | Inlay · `animation`, `rows` |
+| Check animation channels, transform stored rows and reverse dense triangles | Inlay · `animation`, `rows` |
+| Resolve selected tracks, build clips, finish storage tables and reuse decoded layouts | Inlay · [stream guide](STREAMS.md) |
 | Inspect names, append sparse position morphs and stream edits | Inlay · `metadata`, `morph`, `parsed`, `positions` |
 | Weight-sum tolerance, allowed influence count and mesh layout | Each consumer |
 | Fit identity, exact source digest, permitted meshes, correction stacks, portable shapes and replay math | Cadenza and its separate `mesh-edit` crate |

@@ -199,11 +199,18 @@ impl<'a> Parsed<'a> {
     /// Weight-sum tolerances belong to consumers. Bounds are checked for shape and ordering only.
     /// This does not certify materials, animation semantics, extensions or authoring policy.
     pub fn validate(&self) -> Result<()> {
+        self.checked_geometry().map(drop)
+    }
+
+    /// Run [Self::validate] and retain the resolved table. Storage is proportional to accessor count.
+    /// Repeated primitive reads reuse the table without copying the BIN.
+    pub fn checked_geometry(&self) -> Result<crate::CheckedGeometry<'_>> {
         self.limits.validation(self.document(), true)?;
         let accessors = self.storage()?;
         let doc = self.document();
         let palettes = hierarchy(self, &accessors)?;
-        self.validate_meshes(doc, &palettes, &accessors)
+        self.validate_meshes(doc, &palettes, &accessors)?;
+        Ok(crate::CheckedGeometry {document:doc,accessors})
     }
 
     /// Check the embedded buffer, every view and accessor, including sparse indices and

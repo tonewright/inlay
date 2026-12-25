@@ -122,6 +122,10 @@ impl<'a> Bin<'a> {
         Bin { words: self.words, done, before: self.before, attached: self.attached, views: self.views, accessors: self.accessors }
     }
 
+    pub(crate) fn without_tables(self) -> Self {
+        Self { words:self.words, done:self.done, before:self.before, ..Default::default() }
+    }
+
     fn offset(&self) -> usize {
         self.byte_length()
     }
