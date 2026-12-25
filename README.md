@@ -1,6 +1,6 @@
 # Inlay
 
-**Status — built · 2026-12-24.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
+**Status — built · 2026-12-25.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
 
 Inlay edits positions, joint palettes and skin weights while preserving vertex order and unrelated attributes.
 It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
@@ -44,6 +44,11 @@ The rename uses `Editable` and a typed gltf-rs document. It excludes serializati
 In the 0.4 tests on two larger models gltf-rs led by up to 4%. If the destination accepts slices, `glb::Frame` can
 supply the file without allocating an output vector.
 
+If you build an owned BIN, reserve the final file length and call `glb::wrap_bin` (unreleased).
+On the same 2.78 MB fixture a [separate probe](docs/BENCHMARKS.md#assembly-from-an-owned-bin)
+measured **556 µs versus 1,012 µs** for gltf-rs with an owned BIN, or **1.33×** including BIN preparation.
+The reserved path shifts the BIN in place with zero additional allocations. Borrowed chunks remain close to parity.
+
 A separate 0.4 read-only comparison collected the same mesh names from this fixture in 2.76 µs with
 `Metadata`, 8.25 µs with gltf-rs and 13.68 µs with ugltf 0.0.1-beta. The parsers build different
 representations. See the [benchmark record](docs/BENCHMARKS.md) for other sizes and tradeoffs.
@@ -74,6 +79,7 @@ fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
 | Decode mesh data | `attribute_f32`, `triangle_indices`, `influence_set`, `inverse_bind_matrices` |
 | Read or append morphs | `target_names`, `morph_positions`, `Accessor::moved`, `append_position_morph` |
 | Edit arbitrary JSON while borrowing the BIN | `Editable::of`, `document_mut`, `write_to` |
+| Turn an owned BIN vector into a GLB | `glb::wrap_bin` with capacity from `glb::length` |
 | Assemble pre-encoded JSON and BIN | `glb::Frame::new`, `slices`, `assemble_into`, `to_vec` |
 | Stream to a writer | `Parsed::write_to`, `Parsed::write_positions` |
 | Inspect or assemble a binary model | `Parsed::of`, `Parsed::built`, `Bin`, `glb::write` |

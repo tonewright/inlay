@@ -47,7 +47,7 @@ pub fn length(json: usize, data: usize) -> io::Result<usize> {
 ///
 /// The JSON is already encoded. The caller owns its validity and buffer declarations.
 /// Construct with [Self::new], then call [Self::slices] to send scatter/gather I/O or
-/// [Self::to_vec] when a contiguous file is required.
+/// [Self::to_vec] when a contiguous file is required. Use [wrap_bin] to reuse an owned BIN.
 pub struct Frame<'a> {
     head: [u8; 20],
     json: &'a [u8],
@@ -86,9 +86,11 @@ impl<'a> Frame<'a> {
     /// The complete file length in bytes, including both headers and all padding.
     pub fn byte_length(&self) -> usize { self.total }
 
+    fn suffix(&self) -> &[u8] { &[0; 3][..self.padding] }
+
     /// The complete file in byte order. Some slices can be empty. No payload allocation or copy.
     pub fn slices(&self) -> [&[u8]; 5] {
-        [&self.head, self.json, &self.middle[..self.split], self.bin, &[0; 3][..self.padding]]
+        [&self.head, self.json, &self.middle[..self.split], self.bin, self.suffix()]
     }
 
     /// Assemble the entire GLB in a single allocation.
@@ -108,25 +110,61 @@ impl<'a> Frame<'a> {
         out.extend_from_slice(self.json);
         out.extend_from_slice(&self.middle[..self.split]);
         out.extend_from_slice(self.bin);
-        if self.padding != 0 { out.extend_from_slice(&[0; 3][..self.padding]); }
+        if self.padding != 0 { out.extend_from_slice(self.suffix()); }
+    }
+
+    #[inline]
+    fn write_prefix(&self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(&self.head)?;
+        out.write_all(self.json)?;
+        out.write_all(&self.middle[..self.split])
     }
 
     /// Write the file directly. Discard partial output on I/O error.
     pub fn write_to(&self, out: &mut impl Write) -> io::Result<()> {
-        for piece in self.slices() { out.write_all(piece)?; }
-        Ok(())
+        self.write_prefix(out)?;
+        out.write_all(self.bin)?;
+        out.write_all(self.suffix())
     }
+}
+
+/// Turn an encoded BIN into a contiguous GLB using its allocation when it fits.
+///
+/// With capacity for [length], this shifts the payload once inside the vector and
+/// fills the prefix and padding. Otherwise it copies directly into one new vector.
+/// An empty BIN produces a JSON-only file. The caller supplies valid JSON and
+/// matching buffer declarations. A length overflow leaves the vector untouched.
+///
+/// ```
+/// use inlay::glb;
+/// let json = r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":3}]}"#;
+/// let mut bin = Vec::with_capacity(glb::length(json.len(), 3)?);
+/// bin.extend_from_slice(&[1, 2, 3]);
+/// glb::wrap_bin(json, &mut bin)?;
+/// assert_eq!(&bin[..4], b"glTF");
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[inline]
+pub fn wrap_bin(json: &str, bin: &mut Vec<u8>) -> io::Result<()> {
+    let n = bin.len();
+    let frame = Frame::layout(json, &[], n)?;
+    if frame.total > bin.capacity() {
+        *bin = Frame { bin, ..frame }.to_vec();
+        return Ok(());
+    }
+    let start = frame.total - n - frame.padding;
+    bin.resize(frame.total, 0);
+    bin.copy_within(..n, start);
+    let mut prefix = &mut bin[..start];
+    frame.write_prefix(&mut prefix)
 }
 
 pub(crate) fn write_payload<W: Write>(out: &mut W, json: &str, size: usize,
     payload: impl FnOnce(&mut W) -> io::Result<()>) -> io::Result<()> {
     let frame = Frame::layout(json, &[], size)?;
-    let [header, json, middle, _, padding] = frame.slices();
-    out.write_all(header)?;
-    out.write_all(json)?;
-    out.write_all(middle)?;
+    frame.write_prefix(out)?;
     payload(out)?;
-    out.write_all(padding)
+    out.write_all(frame.suffix())
 }
 
 /// Stream JSON and binary pieces to a writer. Discard partial output on any error.

@@ -1,6 +1,29 @@
 # GLB benchmark record
 
-**Status — record · 2026-12-24.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
+**Status — record · 2026-12-25.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
+
+## Assembly from an owned BIN
+
+The unreleased `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
+final file length before filling the vector. Inlay moves the BIN inside that allocation. gltf-rs 1.4.1
+receives the same owned vector and creates a separate output with `Glb::to_vec`. Both yield identical
+contiguous files. Inlay 0.6 at `9ddb6fd` used `Frame::to_vec` for this comparison.
+
+Each cell shows median microseconds for the new path / Inlay 0.6 / gltf-rs. The Windows probe used
+Rust 1.95.0 on an i9-13900KF, with default Inlay features disabled. It rotated the order of the three
+implementations over 21 batches and took the median of three runs under varying machine load.
+The first row excludes preparing and dropping buffers. The second includes allocating, filling and
+dropping the BIN and output. See [measurements](PERFORMANCE.md) for the in-tree end-to-end benchmark.
+
+| Workload | 1.58 MB packed | 2.78 MB strided | 28.99 MB strided |
+| --- | ---: | ---: | ---: |
+| Assemble owned BIN | 322 / 579 / 583 | 556 / 1,019 / 1,012 | 6,071 / 10,265 / 10,384 |
+| Stage BIN and assemble | 793 / 1,157 / 1,148 | 1,663 / 2,205 / 2,208 | 17,131 / 22,661 / 22,497 |
+
+The ownership distinction matters. On the 2.78 MB fixture the same probe measured 785 / 779 µs
+for a fresh vector from borrowed chunks and 166 / 166 µs for a separate reused output, Inlay / gltf-rs.
+These cases use different memory and cache states. Prefer a separate reusable destination when available.
+The 11.7 kB reused case still favored gltf-rs by 10 ns.
 
 ## Version 0.6
 

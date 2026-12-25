@@ -8,7 +8,10 @@ mod fixtures;
 
 fn measure<T>(name: &str, f: impl Fn() -> T) -> u64 {
     drop(black_box(f()));
-    let m = allocation_counter::measure(|| drop(black_box(f())));
+    report(name, allocation_counter::measure(|| drop(black_box(f()))))
+}
+
+fn report(name: &str, m: allocation_counter::AllocationInfo) -> u64 {
     println!("{name:22} {:8} {:12} {:12}", m.count_total, m.bytes_total, m.bytes_max);
     m.bytes_max
 }
@@ -58,6 +61,12 @@ fn main() {
         let frame = || inlay::glb::Frame::new(json, &bin).unwrap();
         assert_eq!(measure("borrowed frame", frame), 0);
         measure("assemble fresh", || frame().to_vec());
+        let mut owned_bin = Vec::with_capacity(data.len());
+        owned_bin.extend_from_slice(&bin);
+        let wrapped = allocation_counter::measure(|| inlay::glb::wrap_bin(json, &mut owned_bin).unwrap());
+        assert_eq!(owned_bin, data);
+        assert_eq!(wrapped.count_total, 0);
+        report("wrap reserved BIN", wrapped);
         measure("validate", || Parsed::validated(&data).unwrap());
         measure("positions", || reader.positions(0).unwrap());
         measure("sparse to dense", || reader.accessor(2).unwrap().values().unwrap());

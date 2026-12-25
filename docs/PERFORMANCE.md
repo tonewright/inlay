@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Status — record · 2026-12-24.** This guide describes the 0.6 allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
+**Status — record · 2026-12-25.** This guide describes allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
 
 ## Choose an output path
 
@@ -9,6 +9,7 @@
 | `GeometryReader::of` | Compact geometry tables and a borrowed BIN. Single-primitive position reads allocate only their returned coordinates. |
 | `Editable::of` | Full sonic-rs tree and borrowed BIN. `bytes` borrows the untouched file. Mutable access requires fresh JSON on output. |
 | `glb::Frame::new` | Borrows encoded chunks and stores headers inline. `slices` and `write_to` need no output allocation. `to_vec` allocates once. `assemble_into` clears the vector and reuses capacity. |
+| `glb::wrap_bin` | Replaces an owned BIN with a GLB. With capacity for the whole file it shifts the payload in place, writing the header, JSON and padding into the same allocation. Otherwise it copies into a fresh vector once. |
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
@@ -52,6 +53,16 @@ are 12, 12 and 32 bytes respectively.
   dominate. This comparison excludes mesh generation and JSON serialization. Fresh output uses
   `to_vec` on each side. Reuse compares `Frame::assemble_into` with `Glb::to_writer` into cleared
   vectors of sufficient capacity. Both include writing the header, payloads and padding.
+- **Stage BIN + assemble** models a producer that builds an owned binary chunk before framing it.
+  Both sides allocate a vector with capacity for the entire file and copy the same BIN into it.
+  Inlay calls `wrap_bin`. gltf-rs takes the owned BIN and calls `Glb::to_vec`. Both return the same
+  contiguous bytes. The allocation benchmark measures just the wrap after preparing the input.
+
+If you already own the BIN vector and can consume it, use `glb::wrap_bin(json, &mut bin)`.
+When building the BIN, request `glb::length(json.len(), bin_len)?` bytes of capacity up front.
+An exact fit works. If you have a borrowed slice, stay with `Frame`. Copying a borrowed slice
+into a new vector just to wrap it adds work. If the destination accepts slices, `Frame::slices`
+avoids moving the BIN entirely.
 
 Run `cargo bench --locked --bench allocations` separately. It counts current-thread heap requests, total
 requested bytes and peak live bytes during each operation, excluding prepared inputs. These values differ

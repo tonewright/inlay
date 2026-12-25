@@ -2,6 +2,10 @@
 
 **Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
 
+## Unreleased
+
+- Assemble a GLB in an owned BIN vector with `glb::wrap_bin`. Reserving the file length up front avoids a second allocation.
+
 ## 0.6.0
 
 - Edit packed and interleaved skin streams, reject narrowing overflow and append joints in batches while preserving implicit identity matrices. [Skin guide](docs/SKIN.md)

@@ -23,6 +23,14 @@ fn frame_padding_and_borrowed_slices_match_the_stream_writer() {
             assert_eq!(frame.slices()[1].as_ptr(), doc.as_ptr());
             assert_eq!(frame.slices()[3].as_ptr(), bin.as_ptr());
             assert_eq!(frame.to_vec(), reference);
+            let mut tight = bin.to_vec();
+            glb::wrap_bin(&doc, &mut tight).unwrap();
+            assert_eq!(tight, reference);
+            reused.clear();
+            reused.extend_from_slice(bin);
+            glb::wrap_bin(&doc, &mut reused).unwrap();
+            assert_eq!(reused, reference);
+            assert_eq!(reused.as_ptr(), ptr);
             let mut output = Vec::new();
             frame.write_to(&mut output).unwrap();
             assert_eq!(reference, output);
@@ -38,6 +46,21 @@ fn frame_padding_and_borrowed_slices_match_the_stream_writer() {
     assert_eq!(glb::length(4, limit - 32).unwrap(), limit);
     assert!(glb::length(4, limit - 31).is_err());
     assert!(glb::length(usize::MAX, usize::MAX).is_err());
+}
+
+#[test]
+fn owned_bin_survives_overlapping_moves_and_dirty_spare_capacity() {
+    for n in [255, 256, 257, 258, 65_537] {
+        let doc = format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{n}}}]}}"#);
+        let mut bytes = vec![0xff; glb::length(doc.len(), n).unwrap()];
+        let ptr = bytes.as_ptr();
+        bytes.truncate(n);
+        for (i, byte) in bytes.iter_mut().enumerate() { *byte = (i % 251) as u8; }
+        let expected = Frame::new(&doc, &bytes).unwrap().to_vec();
+        glb::wrap_bin(&doc, &mut bytes).unwrap();
+        assert_eq!(bytes.as_ptr(), ptr);
+        assert_eq!(bytes, expected);
+    }
 }
 
 #[cfg(feature = "editable")]

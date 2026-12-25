@@ -168,6 +168,20 @@ fn compare(data: &[u8]) {
     });
     assert_eq!(left, right);
     assert_eq!(left, data);
+    let stage = || {
+        let mut v = Vec::with_capacity(data.len());
+        v.extend_from_slice(black_box(bin.as_ref()));
+        black_box(v)
+    };
+    pair("stage BIN + assemble", || {
+        let mut v = stage();
+        inlay::glb::wrap_bin(black_box(json), &mut v).unwrap();
+        v
+    }, || {
+        let mut file = glb.clone();
+        file.bin = Some(std::borrow::Cow::Owned(stage()));
+        black_box(&file).to_vec().unwrap()
+    });
 }
 
 #[cfg(feature = "editable")]
