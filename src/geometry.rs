@@ -38,12 +38,16 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
 pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     let restart = match a.component_type() { 5121 => 255, 5123 => 65535, _ => u32::MAX };
+    // Restart is the maximum representable ID for this component width.
+    let limit = vertices.min(restart as usize) as u32;
     let mut ids = [0; 1024];
     for start in (0..a.count()).step_by(ids.len()) {
         let end = start.saturating_add(ids.len()).min(a.count());
         let block = &mut ids[..end - start];
         a.index_range(start..end, block)?;
-        if let Some(i) = block.iter().position(|&id| id as usize >= vertices || id == restart) {
+        // Reduce the common valid case without branching per corner. Locate errors only on failure.
+        if block.iter().fold(0, |bad, &id| bad | u32::from(id >= limit)) != 0
+            && let Some(i) = block.iter().position(|&id| id >= limit) {
             return Err(invalid(path, format!("invalid vertex index at corner {}", start + i)));
         }
         visit(block)?;

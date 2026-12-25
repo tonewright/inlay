@@ -99,7 +99,7 @@ strided segmented writes separately from output-vector allocation. It also check
 write calls against a sink. The integration test compares peak scratch at 300 and 60,000 packed vertices with the
 same metadata layout. A larger JSON document, additional primitives or a growing sink can cost more.
 
-The five-run 0.9 measurements in the README use candidate `95c63c7`, before review tightened mesh-append diagnostics.
+The five-run 0.9 measurements in the README use candidate `95c63c7`, before review tightened mesh-append diagnostics and optimized triangle checks.
 On a separate 600,000-vertex, 19.2 MB skin fixture with two pieces, changing one position and writing to
 a sink took 12,337 bytes of peak live Rust heap in 0.9 and 19,211,841 in 0.8. Comparing two prebuilt
 segmented readers of the same model took 192 bytes and 38,400,232 bytes respectively. Inputs and

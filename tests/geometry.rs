@@ -235,3 +235,31 @@ fn retained_geometry_reuses_checked_streams() {
     p.visit_indices(|rows|{corners.extend_from_slice(rows);Ok(())}).unwrap();
     assert_eq!(corners,model.triangle_indices(0,0).unwrap());
 }
+
+#[test]
+fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
+    for (width,component,restart) in [(1,5121,255u32),(2,5123,65535),(4,5125,u32::MAX)] {
+        for (vertices,bad) in [(3,3),(u32::MAX,restart)] {
+            let count = 1029;
+            let mut raw = vec![0u8;count*width];
+            let doc = json!({
+                "asset":{"version":"2.0"},
+                "buffers":[{"byteLength":raw.len()}],
+                "bufferViews":[{"buffer":0,"byteLength":raw.len()}],
+                "accessors":[{"componentType":5126,"type":"VEC3","count":vertices},
+                    {"bufferView":0,"componentType":component,"type":"SCALAR","count":count}],
+                "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
+            });
+            raw[1023*width..1024*width].copy_from_slice(&(bad-1).to_le_bytes()[..width]);
+            for corner in [1025,1028] {
+                raw[corner*width..(corner+1)*width].copy_from_slice(&bad.to_le_bytes()[..width]);
+            }
+            let file = Parsed::built(Cow::Owned(doc),vec![inlay::chunk::Piece::Bytes(Cow::Owned(raw))]);
+            let mut accepted = 0;
+            let err = file.visit_indices(0,0,|block| { accepted += block.len(); Ok(()) }).unwrap_err();
+            assert_eq!(accepted,1024);
+            assert!(matches!(err,inlay::ReadError::Invalid{path,reason}
+                if path=="/meshes/0/primitives/0/indices" && reason=="invalid vertex index at corner 1025"));
+        }
+    }
+}

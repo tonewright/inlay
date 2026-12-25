@@ -4,6 +4,7 @@
 
 ## 0.9.0
 
+- Check triangle indices in batches and preserve the first failing corner in errors.
 - Stream position edits directly across segmented BIN data. Compare unchanged ranges without flattening either model or cloning whole JSON trees.
 - Reject reversed byte ranges consistently on segmented and contiguous input.
 - Finish an immutable [Glb](docs/FINISHED.md) with lazy JSON serialization, borrowed inspection and ownership transfer.
