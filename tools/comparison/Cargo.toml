@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "inlay-comparison"
+version = "0.7.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+default = ["editable"]
+editable = ["inlay/editable"]
+
+[dev-dependencies]
+inlay = { path = "../..", default-features = false }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names"] }
+
+[[bench]]
+name = "geometry"
+harness = false

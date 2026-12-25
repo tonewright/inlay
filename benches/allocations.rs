@@ -33,6 +33,13 @@ fn main() {
     rows.joints[0][0] = 1;
     assert_eq!(edit(&rows).influence_set(0,0,0,2).unwrap(),rows);
     measure("parse + skin change", || edit(&rows));
+    let owned_skin = || edit(&rows).to_bytes().unwrap();
+    let direct = || Parsed::of(&file).unwrap().influences_to_bytes(0,0,0,std::slice::from_ref(&rows)).unwrap();
+    assert_eq!(direct(),owned_skin());
+    measure("owned skin output", owned_skin);
+    measure("direct skin output", direct);
+    measure("visit skin", || parsed.visit_influences(0,0,0,2,|_,ids,w| { black_box((ids,w)); Ok(()) }).unwrap());
+    measure("widen joints", || { let mut p = Parsed::of(&file).unwrap(); p.widen_joints(0,0,0).unwrap(); p });
     measure("parse + add joint", || {
         let mut p = Parsed::of(&file).unwrap();
         p.append_joints(0, &[(3,[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,1.,0.,0.,1.])]).unwrap();
@@ -51,6 +58,25 @@ fn main() {
         points[1][0] = 4.;
         println!("{n} vertices, {} byte stride, {} bytes", stride * 4, data.len());
         println!("                       requests  total bytes   peak bytes");
+        let model = parse();
+        let bin = model.bin().whole();
+        let moved: Vec<_> = (0..n as u32).step_by(13).map(|id| (id, [1.;3])).collect();
+        let append = |policy| {
+            let mut p = parse();
+            p.append_sparse_morph(0,"Added",0.,&moved,policy).unwrap();
+            p
+        };
+        let compact = append(inlay::MorphIndices::Compact);
+        let compact_id = compact.document()["accessors"].as_array().unwrap().len()-1;
+        measure("storage checks", || model.validate_storage().unwrap());
+        measure("document checks", || model.validate_document().unwrap());
+        measure("visit positions", || model.visit_positions(0,0,|_,rows| { black_box(rows); Ok(()) }).unwrap());
+        measure("check triangles", || model.check_triangles(0,0).unwrap());
+        measure("transform XYZ", || inlay::edit_rows(model.document(),&bin,bin.len(),|r| r.transform::<3>(0,|[x,y,z]| [-x,y,z])).unwrap());
+        measure("compact expand", || compact.accessor(compact_id).unwrap().values().unwrap());
+        measure("compact moved", || compact.accessor(compact_id).unwrap().moved(|i,d| Some((i,d))).unwrap());
+        measure("append U32", || append(inlay::MorphIndices::U32));
+        measure("append Compact", || append(inlay::MorphIndices::Compact));
         measure("metadata", || Metadata::of(&data).unwrap());
         measure("geometry index", || GeometryReader::of(&data).unwrap());
         measure("Parsed (serde_json)", parse);

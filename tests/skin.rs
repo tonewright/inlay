@@ -178,3 +178,29 @@ fn legacy_sparse_morphs_need_an_explicit_opt_in() {
     bin[36..44].fill(0);
     assert!(inlay::triangles::legacy_primitives(&doc,&bin,mesh).is_err());
 }
+
+#[test]
+fn direct_output_and_explicit_widening_preserve_unrelated_lanes() {
+    for wide in [false,true] {
+        let bytes = model(257,wide);
+        let mut p = Parsed::validated(&bytes).unwrap();
+        let original = p.bin().whole().into_owned();
+        if !wide { assert!(p.influences_to_bytes(0,0,0,&[rows(256)]).is_err()); }
+        assert_eq!(p.widen_joints(0,0,0).unwrap(), !wide);
+        assert!(!p.widen_joints(0,0,0).unwrap());
+        assert!(p.bin().whole().starts_with(&original));
+        let out = p.influences_to_bytes(0,0,0,&[rows(256)]).unwrap();
+        assert_eq!(p.influence_set(0,0,0,257).unwrap(), rows(0));
+        p.replace_influences(0,0,0,&[rows(256)]).unwrap();
+        assert_eq!(out,p.to_bytes().unwrap());
+        let q = Parsed::validated(&out).unwrap();
+        q.visit_influences(0,0,0,257,|start,ids,w| {
+            assert_eq!(start,0);
+            assert_eq!(ids,[[256,0,0,0];3]);
+            assert_eq!(w,rows(256).weights);
+            Ok(())
+        }).unwrap();
+        assert_eq!(q.attribute_f32::<1>(0,0,"_TAG").unwrap(), [[42.];3]);
+        assert!(q.visit_influences(0,0,0,256,|_,_,_| unreachable!()).is_err());
+    }
+}

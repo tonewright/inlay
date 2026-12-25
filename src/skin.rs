@@ -67,6 +67,30 @@ impl Parsed<'_> {
     /// # Ok(()) }
     /// ```
     pub fn replace_influences(&mut self, mesh: usize, primitive: usize, skin: usize, sets: &[InfluenceSet]) -> Result<()> {
+        let spans = self.skin_spans(mesh,primitive,skin,sets)?;
+        let unchanged = spans.iter().zip(sets).all(|((j, width, w), set)| {
+            if !matches::<16>(self, w, bytemuck::cast_slice(&set.weights)) { return false; }
+            if *width == 8 { return matches::<8>(self, j, bytemuck::cast_slice(&set.joints)); }
+            self.bin().at(j.bytes.clone()).is_some_and(|bytes| bytes.chunks(j.stride).zip(&set.joints)
+                .all(|(record, row)| record[..4] == row.map(|id| id as u8)))
+        });
+        if unchanged { return Ok(()); }
+        self.original = None;
+        Self::apply(self.bin.to_mut(), spans, sets);
+        Ok(())
+    }
+
+    /// Check a complete replacement and patch the destination GLB directly.
+    /// Preserves the source, including the original JSON spelling, on a borrowed file.
+    pub fn influences_to_bytes(&self, mesh:usize, primitive:usize, skin:usize, sets:&[InfluenceSet]) -> Result<Vec<u8>> {
+        let spans = self.skin_spans(mesh,primitive,skin,sets)?;
+        let mut bytes=self.to_bytes()?;
+        let start=crate::json_chunk(&bytes)?.end+8;
+        Self::apply(&mut bytes[start..],spans,sets);
+        Ok(bytes)
+    }
+
+    fn skin_spans(&self, mesh:usize, primitive:usize, skin:usize, sets:&[InfluenceSet]) -> Result<Vec<(Span,usize,Span)>> {
         let doc = self.document();
         editable(doc, Some(mesh))?;
         if self.instances(mesh).any(|node| doc["nodes"][node]["skin"] != skin) {
@@ -96,15 +120,10 @@ impl Parsed<'_> {
             }
             spans.push((j, width, w));
         }
-        let unchanged = spans.iter().zip(sets).all(|((j, width, w), set)| {
-            if !matches::<16>(self, w, bytemuck::cast_slice(&set.weights)) { return false; }
-            if *width == 8 { return matches::<8>(self, j, bytemuck::cast_slice(&set.joints)); }
-            self.bin().at(j.bytes.clone()).is_some_and(|bytes| bytes.chunks(j.stride).zip(&set.joints)
-                .all(|(record, row)| record[..4] == row.map(|id| id as u8)))
-        });
-        if unchanged { return Ok(()); }
-        self.original = None;
-        let bin = self.bin.to_mut();
+        Ok(spans)
+    }
+
+    fn apply(bin:&mut [u8],spans:Vec<(Span,usize,Span)>,sets:&[InfluenceSet]) {
         for ((j, width, w), set) in spans.into_iter().zip(sets) {
             if width == 4 && j.stride == 4 {
                 for (dst, &id) in bin[j.bytes].iter_mut().zip(set.joints.as_flattened()) { *dst = id as u8; }
@@ -117,7 +136,47 @@ impl Parsed<'_> {
             }
             store::<16>(bin, &w, bytemuck::cast_slice(&set.weights));
         }
-        Ok(())
+    }
+
+    /// Promote a dense byte JOINTS set to u16 by appending an independent stream.
+    /// Leaves the previous bytes, other attributes and accessor numbering intact.
+    /// Returns false for an existing u16 stream. No promotion happens implicitly.
+    pub fn widen_joints(&mut self, mesh:usize, primitive:usize, set:usize) -> Result<bool> {
+        let doc=self.document();
+        editable(doc,Some(mesh))?;
+        let key=format!("JOINTS_{set}");
+        let at=&doc["meshes"][mesh]["primitives"][primitive]["attributes"][&key];
+        let count=self.attribute(mesh,primitive,"POSITION")?.count();
+        let (span,width)=lane(self,at,count,true)?;
+        if width==8 {return Ok(false);}
+        let start=self.bin().len();
+        let bad=|| invalid("/buffers","expected aligned embedded storage for joints");
+        let view=doc["bufferViews"].as_array().ok_or_else(bad)?.len();
+        let link=doc["accessors"].as_array().ok_or_else(bad)?.len();
+        if !doc["buffers"].as_array().is_some_and(|b| b.len()==1 && b[0].get("uri").is_none())
+            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| n>start as u64 || start as u64-n>3)
+            || !start.is_multiple_of(4) || start as u64+count as u64*8>u32::MAX as u64 {return Err(bad());}
+        budget(count,8,self.limits.decoded_bytes)?;
+        let mut part=Bin::default();
+        let raw=self.bin().at(span.bytes).ok_or_else(bad)?;
+        part.view_u16(count*4,Some(crate::bin::ARRAY_BUFFER),|out|{
+            for (dst,src) in out.chunks_exact_mut(4).zip(raw.chunks(span.stride)) {
+                for (d,b) in dst.iter_mut().zip(src) {*d=u16::from(*b);}
+            }
+        })?;
+        let mut v=part.views.pop().ok_or_else(bad)?;
+        v["byteOffset"]=json!(start);
+        let mut a=doc["accessors"][span.accessor].clone();
+        a["bufferView"]=json!(view);
+        a["byteOffset"]=json!(0);
+        a["componentType"]=json!(5123);
+        self.bin.append(part.into_pieces());
+        let d=self.document_mut();
+        d["buffers"][0]["byteLength"]=json!(start+count*8);
+        d["bufferViews"].as_array_mut().unwrap().push(v);
+        d["accessors"].as_array_mut().unwrap().push(a);
+        d["meshes"][mesh]["primitives"][primitive]["attributes"][key]=json!(link);
+        Ok(true)
     }
 
     /// Append unique node indices and their column-major inverse bind matrices to one skin.

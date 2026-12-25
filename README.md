@@ -19,35 +19,33 @@ Use `cargo run --locked --example triangle -- target/triangle` to inspect three 
 | Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
 | Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
 
-Version 0.6 adds [skin edits and primitive inspection](docs/SKIN.md). The 0.5 API remains available.
+Version 0.7 adds [checked row transforms, streaming and animation channels](docs/VALIDATION.md#import-and-row-editing-in-07),
+[direct skin output](docs/SKIN.md) and opt-in compact sparse morphs. The 0.6 API remains available.
+The library and its tests have no gltf-rs dependency. Only the standalone comparison workspace uses it.
 For projects on 0.4, version 0.5 changed builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
 and [changelog](CHANGELOG.md) before updating. For files from other authors, bound input length and use
 `Parsed::of_with_limits` followed by `validate`. A full glTF schema check is separate.
 
 ## Benchmarks against gltf-rs
 
-The recorded comparison uses Inlay 0.6 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
-Times are median microseconds over 15 alternating batches on Windows with Rust 1.95. Lower is faster.
+The recorded comparison uses Inlay 0.7 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
+Times are medians of three runs of 15 alternating batches on shared Windows hardware with Rust 1.95. Lower is faster.
 
 | Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
 | --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 7.46 | 17.01 | 2.28× |
-| Open and read positions | 244.30 | 566.12 | 2.32× |
-| Read positions from an existing index | 251.09 | 536.43 | 2.14× |
-| Read triangle indices | 51.62 | 218.32 | 4.23× |
-| Expand a sparse morph | 129.52 | 446.28 | 3.45× |
-| Assemble a GLB in a new vector | 1052.34 | 1039.66 | 0.99× |
-| Assemble into a reused vector | 175.20 | 183.30 | 1.05× |
+| Parse editable JSON and rename a mesh | 6.65 | 14.96 | 2.25× |
+| Open and read positions | 164.90 | 474.78 | 2.88× |
+| Read positions from an existing index | 146.62 | 449.40 | 3.07× |
+| Read triangle indices | 43.86 | 200.89 | 4.58× |
+| Expand a sparse morph | 64.38 | 362.79 | 5.64× |
+| Assemble a GLB in a new vector | 702.20 | 707.41 | 1.01× |
+| Assemble into a reused vector | 152.62 | 153.04 | 1.00× |
+| Prepare and wrap an owned BIN | 1129.44 | 1746.57 | 1.55× |
 
 The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
-`GeometryReader`. Both writers receive identical encoded chunks. Assembly was close across runs.
-In the 0.4 tests on two larger models gltf-rs led by up to 4%. If the destination accepts slices, `glb::Frame` can
-supply the file without allocating an output vector.
-
-If you build an owned BIN, reserve the final file length and call `glb::wrap_bin` (unreleased).
-On the same 2.78 MB fixture a [separate probe](docs/BENCHMARKS.md#assembly-from-an-owned-bin)
-measured **556 µs versus 1,012 µs** for gltf-rs with an owned BIN, or **1.33×** including BIN preparation.
-The reserved path shifts the BIN in place with zero additional allocations. Borrowed chunks remain close to parity.
+`GeometryReader`. Borrowed chunk assembly was close overall and gltf-rs won some trials.
+Use `glb::Frame` for slices or a buffered sink. For an owned BIN, reserve the final GLB length
+before filling it. `glb::wrap_bin` then frames the payload in place with zero additional allocations.
 
 A separate 0.4 read-only comparison collected the same mesh names from this fixture in 2.76 µs with
 `Metadata`, 8.25 µs with gltf-rs and 13.68 µs with ugltf 0.0.1-beta. The parsers build different
@@ -97,7 +95,8 @@ validator for materials, extensions and other glTF features outside that scope.
 
 ## Measure your workload
 
-Run `cargo bench --locked --bench geometry` for checked comparisons with gltf-rs 1.4.1.
+Run `cargo bench --locked --bench geometry` for native workloads.
+Run `cargo bench --manifest-path tools/comparison/Cargo.toml --locked --bench geometry` for checked comparisons with gltf-rs 1.4.1.
 Run `cargo bench --locked --bench allocations` separately for allocation counts, total allocated bytes and peak
 live heap. See [measurements and limitations](docs/PERFORMANCE.md).
 

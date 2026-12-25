@@ -4,7 +4,7 @@
 
 | Source | Material and changes |
 | --- | --- |
-| Overtone · `ef96f8a74124f509d41a3f0ee7399ac837b25528` · `crates/formats/gltf/src/read` | Adapted triangle inspection from `primitive.rs` and palette editing behavior from `influences.rs`. Name selection and weight policy stay in Overtone. |
+| Overtone · `f75f7344ba1d2490f883537fcf4c82e09e1a70ff` · `crates/formats/gltf/src` | Adapted row conversion and sampler access from `reframe.rs` and `played.rs`. Coordinate transforms and playback policy stay in Overtone. |
 | Overtone · `90bd73acaf702efdcb0cfb328ea1ec0ef366a758` · `crates/formats/gltf/src` | `glb.rs`, `bin.rs`, `chunk.rs`, `read/{parsed,accessor,accessor_tests,positions,mod}.rs`. Removed game types and mesh dependencies. Added checked ranges, single-buffer validation, generic IDs, mesh selection by index and original-byte retention. |
 | Cadenza · `3f9077a8addaaeeaf630855bbb24689a9dbee41a` · `src/surface.rs` | Adapted position storage isolation, unchanged-data comparison and bounds calculation for strided records and multiple primitives. |
 | Cadenza · same revision | License, repository guides, contributor rules, CI workflow, dependency policy, Git settings, PR template and Rust toolchain adapted for this library. |

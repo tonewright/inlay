@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directories: ["/", "/fuzz"]
+    directories: ["/", "/fuzz", "/tools/comparison"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

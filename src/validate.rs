@@ -15,7 +15,7 @@ fn field<'a>(v: &Value, a: &'a [Accessor<'a>], path: &str) -> Result<&'a Accesso
     Ok(&a[index(v, a.len(), path)?])
 }
 
-fn validate_layout(doc: &Value, a: &Value, path: &str) -> Result<()> {
+pub(crate) fn validate_layout(doc: &Value, a: &Value, path: &str) -> Result<()> {
     let aligned = |info: &Value, size: usize, sparse: bool| -> Result<()> {
         let v = number(&info["bufferView"], "bufferView")?;
         let view = &doc["bufferViews"][v];

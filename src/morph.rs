@@ -4,7 +4,27 @@
 //! Append sparse position targets without changing existing accessor numbers.
 
 use serde_json::json;
-use crate::{Parsed, Bin, ReadError, bounds, invalid};
+use crate::{Parsed, Bin, ReadError, invalid};
+
+/// Index storage for a new morph. Existing accessors are never re-encoded.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub enum MorphIndices {
+    /// Preserve the original encoder and stable output hashes.
+    #[default]
+    U32,
+    /// Use one, two or four bytes per stored index.
+    Compact,
+}
+
+impl MorphIndices {
+    pub(crate) fn width(self, last: u32) -> u64 {
+        match self {
+            Self::Compact if last <= 255 => 1,
+            Self::Compact if last <= 65535 => 2,
+            _ => 4,
+        }
+    }
+}
 
 impl Parsed<'_> {
     /// Append a named position morph to a single-primitive mesh and return its number of moved vertices.
@@ -14,6 +34,45 @@ impl Parsed<'_> {
     /// have names, and the new name must be unique within the mesh. This operation refuses animation
     /// tracks, per-node weight overrides and unsupported extensions that would need remapping.
     pub fn append_position_morph(&mut self, mesh: usize, name: &str, weight: f32, deltas: &[[f32; 3]]) -> Result<usize, ReadError> {
+        self.append_position_rows(mesh, name, weight, deltas.iter().copied())
+    }
+
+    /// Stream one displacement per vertex. Only nonzero rows are staged. Bounds include
+    /// signed zeros in their original order so the default dense encoding stays byte-identical.
+    pub fn append_position_rows(&mut self, mesh: usize, name: &str, weight: f32,
+        deltas: impl ExactSizeIterator<Item = [f32; 3]>) -> Result<usize, ReadError> {
+        let (count, targets) = self.morph_shape(mesh, name, weight)?;
+        let wrong_count = || invalid("/meshes", "wrong morph vertex count");
+        if count != deltas.len() || count == 0 || count > u32::MAX as usize { return Err(wrong_count()); }
+        let mut moved = Vec::new();
+        let mut low = [f32::INFINITY; 3];
+        let mut high = [f32::NEG_INFINITY; 3];
+        let mut seen = 0;
+        for delta in deltas {
+            if seen >= count { return Err(wrong_count()); }
+            for k in 0..3 {
+                if !delta[k].is_finite() { return Err(invalid("/sparse", "nonfinite delta")); }
+                low[k] = low[k].min(delta[k]);
+                high[k] = high[k].max(delta[k]);
+            }
+            if delta != [0.; 3] { moved.push((seen as u32, delta)); }
+            seen += 1;
+        }
+        if seen != count { return Err(wrong_count()); }
+        self.append_rows((mesh,count,targets),name,weight,&moved,MorphIndices::U32,Some((low,high)))
+    }
+
+    /// Append ordered, unique, nonzero vertex deltas without a dense temporary.
+    /// Omitted rows are zero. An empty set leaves the document unchanged.
+    /// The same edit restrictions as [Self::append_position_morph] apply.
+    pub fn append_sparse_morph(&mut self, mesh:usize, name:&str, weight:f32,
+        moved:&[(u32,[f32;3])], encoding:MorphIndices) -> Result<usize,ReadError> {
+        if moved.iter().any(|(_,v)| *v==[0.;3]) {return Err(invalid("/sparse","expected nonzero displacement"));}
+        let (count, targets) = self.morph_shape(mesh, name, weight)?;
+        self.append_rows((mesh,count,targets),name,weight,moved,encoding,None)
+    }
+
+    fn morph_shape(&self, mesh: usize, name: &str, weight: f32) -> Result<(usize, usize), ReadError> {
         let doc = self.document();
         let m = &doc["meshes"][mesh];
         let problem = |s: &str| invalid(format!("/meshes/{mesh}"), s);
@@ -33,8 +92,6 @@ impl Parsed<'_> {
             return Err(problem("expected float32 VEC3 positions"));
         }
         let count = position.count();
-        if count != deltas.len() { return Err(problem("wrong morph vertex count")); }
-        let (min, max) = bounds(deltas)?;
         let targets = m["primitives"][0].get("targets").map(|v| v.as_array().map(Vec::len)
             .ok_or_else(|| problem("invalid targets"))).transpose()?.unwrap_or(0);
         for target in 0..targets {
@@ -55,19 +112,28 @@ impl Parsed<'_> {
             w.iter().all(|v| v.as_f64().is_some_and(|x|(x as f32).is_finite()))) {
             return Err(problem("invalid morph weights"));
         }
-        let moved: Vec<_> = deltas.iter().enumerate().filter(|(_, p)| **p != [0.; 3])
-            .map(|(i, &p)|(i as u32, p)).collect();
+        Ok((count, targets))
+    }
+
+    fn append_rows(&mut self, (mesh,count,targets):(usize,usize,usize), name:&str, weight:f32, moved:&[(u32,[f32;3])],
+        encoding:MorphIndices, limits:Option<([f32;3],[f32;3])>) -> Result<usize,ReadError> {
+        let doc = self.document();
+        let problem = |s: &str| invalid(format!("/meshes/{mesh}"), s);
         if moved.is_empty() { return Ok(0); }
         let start = self.bin().len();
         let view = doc["bufferViews"].as_array().ok_or_else(|| problem("missing views"))?.len();
         let accessor = doc["accessors"].as_array().ok_or_else(|| problem("missing accessors"))?.len();
         if !doc["buffers"].as_array().is_some_and(|b| b.len() == 1 && b[0].is_object() && b[0].get("uri").is_none())
             || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| n > start as u64 || start as u64 - n > 3)
-            || !start.is_multiple_of(4) || start as u64 + moved.len() as u64 * 16 > u32::MAX as u64 {
+            || !start.is_multiple_of(4) {
             return Err(problem("expected one aligned embedded buffer with room for morph data"));
         }
+        let width = encoding.width(moved.last().unwrap().0);
+        let size = (moved.len() as u64 * width + 3) & !3;
+        if start as u64 + size + 12 * moved.len() as u64 > u32::MAX as u64 { return Err(problem("morph too large")); }
         let mut part = Bin::default();
-        part.morph(count, &moved)?;
+        let computed = part.encode_morph(count, moved, encoding)?;
+        let (min,max) = limits.unwrap_or(computed);
         let mut a = part.accessors.pop().expect("one newly built accessor");
         a["sparse"]["indices"]["bufferView"] = json!(view);
         a["sparse"]["values"]["bufferView"] = json!(view+1);

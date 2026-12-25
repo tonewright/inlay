@@ -20,7 +20,7 @@ def roundtrip():
                             "--python", str(Path(__file__).resolve()), "--", action, work], check=True)
 
         blender("export")
-        subprocess.run(["cargo", "test", "--locked", "--test", "interoperability", "--",
+        subprocess.run(["cargo", "test", "--manifest-path", "tools/comparison/Cargo.toml", "--locked", "--test", "interoperability", "--",
                         "--ignored", "--exact", "blender"], cwd=root, check=True,
                        env=dict(os.environ, INLAY_BLENDER_TEST=work))
         blender("import")

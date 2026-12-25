@@ -21,6 +21,13 @@
 
 No native game export, real garment, Blender run, timing result or production dependency switch is claimed.
 
+## Consumer checks in 0.7
+
+On Windows, full Overtone mirror conversions preserved every output byte for three private models.
+Cadenza reproduced five saved GLBs and all 257 control rows. Check both JSON and BIN when comparing
+hashes. One test caught signed zero in a morph maximum even though the entire BIN matched.
+Use `append_position_rows` when generating a delta for each vertex and retaining signed zero matters.
+
 ## Consumer checks in 0.6
 
 On Windows the Overtone migration based on `ef96f8a74` retained the native model hash test. Two local
@@ -35,14 +42,14 @@ A position edit with unchanged extrema may preserve source JSON that the older h
 
 ## Independent inputs in 0.5
 
-The [interoperability test](../tests/interoperability.rs) compares names, node references, parent links,
+The [interoperability test](https://github.com/tonewright/inlay/blob/main/tools/comparison/tests/interoperability.rs) compares names, node references, parent links,
 skin palettes, inverse binds, positions, UVs and triangle indices with gltf-rs when those fields occur.
 It also verifies original bytes and identical position edits on eligible meshes.
 
-1. Run `python tools/corpus.py` from the repository root. The [manifest](../tools/corpus.sha256)
+1. Run `python tools/corpus.py` from the repository root. The [manifest](https://github.com/tonewright/inlay/blob/main/tools/corpus.sha256)
    pins 12 binary samples from [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2).
    Check each upstream model's license before redistribution. Downloads stay in `target/corpus`.
-2. Run `cargo test --locked --test interoperability -- --ignored khronos`. All samples must pass.
+2. Run `cargo test --manifest-path tools/comparison/Cargo.toml --locked --test interoperability -- --ignored khronos`. All samples must pass.
 3. Run `python tools/blender.py` with Blender on PATH or supply the executable path as the first argument.
    Two factory-startup processes export and import a synthetic triangle. Inlay translates local X by
    0.25 units. The final coordinates must agree to six decimal places and the winding must survive.

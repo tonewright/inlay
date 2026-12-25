@@ -1,6 +1,6 @@
 # Editing skin weights and inspecting triangles
 
-**Status — built · 2026-12-24.** Inlay 0.6 operates on mesh, primitive, skin and node indices. You choose the instances, bones, influence order and normalization policy.
+**Status — built · 2026-12-24.** Inlay 0.7 operates on mesh, primitive, skin and node indices. You choose the instances, bones, influence order and normalization policy.
 
 ## Read the source
 
@@ -27,7 +27,10 @@ check the asset version. Use `Metadata::read` for the existing version-checked n
 The writer supports dense unsigned byte or unsigned short JOINTS and dense float32 WEIGHTS, packed or
 interleaved. It refuses overlapping storage, extended geometry, accessor bounds on edited streams, mismatched
 skin instances, sparse writes and normalized weight writes. An index of 256 in a byte stream is an error.
-To widen the stream, rebuild the affected primitive explicitly. Skin appends do not change attribute widths.
+Call `widen_joints(mesh, primitive, set)` explicitly to append a u16 stream and redirect that attribute.
+The previous bytes stay intact. The call returns false for an existing u16 stream. For a final edit
+use `influences_to_bytes` to patch the output while keeping the source borrowed. Use `replace_influences`
+when more edits follow. Skin appends keep existing widths.
 
 `triangles::legacy_primitives` accepts unordered sparse POSITION morph IDs and empty index streams for
 legacy imports. Duplicate or out-of-range morph IDs still fail. Standard readers remain strict. Inspect

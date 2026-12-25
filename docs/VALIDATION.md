@@ -113,3 +113,27 @@ The five position methods keep their signatures. `Accessor::values`, `Bin::indic
 `Bin::bound`, `Bin::morph`, `bin::number` and `bin::numbers` now return `Result`. `Bin::inverse_binds`
 takes a slice of matrices and returns `Result`. Match the new error variants. Use `Parsed::view`,
 `Parsed::accessor` and `Parsed::bin` in place of low-level span and storage internals. Raw payloads and custom semantics remain caller-owned. Validate the assembled model before publishing it.
+
+## Import and row editing in 0.7
+
+1. Use `Parsed::of_with_limits` with input and work limits suitable for the application.
+2. Call `validate_document` for storage and supported core references before selective reads. For all
+   geometry call `validate` followed by `validate_references`. These checks include position bounds,
+   scene and skin references, selected image, camera and material fields, and animation channels.
+   Required extensions are refused. URI resolution, extension contents, duplicate JSON field detection
+   and complete schema validation remain outside this check. JSON object keys follow serde_json semantics.
+3. Use `animation_channels` to resolve node paths and sampler accessors. Times are finite, nonnegative
+   and strictly increasing. Cubic output stores three entries per key per lane. Normalized integer
+   rotation and weight tracks are accepted. The caller evaluates interpolation.
+4. Use `visit_positions`, `visit_indices` or `visit_influences` to consume blocks in order. Discard
+   partial results after any error. Each call checks its logical count against `validation_elements`.
+   Use `check_triangles` when only the triangle count is needed. It requires explicit indices.
+5. Call `edit_rows` with the original document and BIN. Propagate each error. Transform VEC3, VEC4
+   and MAT4 float32 storage once per accessor. The same geometry semantic can be shared. Conflicting
+   roles, ambiguous aliases and extended geometry are refused. Dense bases and sparse overrides both
+   change. Implicit zeros must remain zero. `reverse_triangles` requires packed unsigned indices.
+6. Recompute affected JSON bounds and frame the returned BIN. Keep the source until all checks pass.
+
+For morphs use `append_sparse_morph` with unique ascending IDs and finite nonzero displacements.
+`MorphIndices::Compact` selects u8, u16 or u32 from the largest ID. Existing targets are untouched.
+Omitted deltas contribute positive zero to bounds. Use `append_position_rows` for signed zeros.
