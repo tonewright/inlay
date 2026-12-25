@@ -46,6 +46,14 @@ fn main() {
         p
     });
 
+    let done=fixtures::finished(128);
+    println!("128 assembled meshes, {} bytes",done.size().unwrap());
+    measure("assemble mesh parts",|| fixtures::finished(128));
+    measure("borrow finished",|| done.parsed());
+    assert_eq!(measure("cached size + write",|| {
+        black_box(done.size().unwrap());
+        done.write_to(&mut std::io::sink()).unwrap();
+    }),0);
     let many = fixtures::primitives(128);
     println!("128 primitives, {} bytes", many.len());
     println!("                       requests  total bytes   peak bytes");
@@ -108,7 +116,16 @@ fn main() {
         let streamed = measure("stream edit", || parse().write_positions(0,&points,&mut std::io::sink()).unwrap());
         for p in &mut points { p[1] = 0.125; }
         let full = measure("stream all XYZ", || parse().write_positions(0,&points,&mut std::io::sink()).unwrap());
+        let cut = model.document()["bufferViews"][1]["byteOffset"].as_u64().unwrap() as usize;
+        let pieces = || {
+            use std::borrow::Cow::Borrowed;
+            use inlay::chunk::Piece::Bytes;
+            Parsed::built(Borrowed(model.document()), vec![Bytes(Borrowed(&bin[..cut])),Bytes(Borrowed(&bin[cut..]))])
+        };
+        let segmented = measure("stream pieces", || pieces().write_positions(0,&points,&mut std::io::sink()).unwrap());
+        let compare = measure("compare pieces", || pieces().check_position_changes(&pieces(),0).unwrap());
         if n >= 60_000 {
+            assert!(segmented < bin.len() as u64 && compare < bin.len() as u64);
             assert!(full < data.len() as u64);
             assert!(streamed < data.len() as u64 && direct < owned);
         }

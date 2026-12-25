@@ -1,8 +1,9 @@
 # Reporting a security issue
 
-**Status — built · 2026-12-24.** This policy covers the latest private Inlay release and main.
+**Status — built · 2026-12-24.** This policy covers the latest Git release and main.
 
-Send a private report to a Tonewright repository administrator through your existing team contact.
+Use the repository’s **Report a vulnerability** option when available. While the repository is private,
+send a private report to a Tonewright repository administrator through your existing team contact.
 If the report involves that administrator, contact a different organization owner. Keep sensitive
 details out of the issue tracker, pull requests, CI logs and benchmark submissions.
 

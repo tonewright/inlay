@@ -19,7 +19,7 @@
 | `prefix_json` | Borrows the padded JSON block. Output allocation depends on the selected Serde type. `read_json` also allocates the padded block. |
 | `with_positions` | Keeps the edited model available. The first changed position makes the BIN owned. Serializing to a vector later also allocates the output file. |
 | `positions_to_bytes` | Allocates a final vector and emits unchanged ranges and replacements directly. Packed records copy in bulk. Only the span between the first and last changed records needs patching. |
-| `write_positions` | Streams unchanged ranges directly and batches large interleaved edits in a reusable 32 KiB block. Use a buffered sink. Segmented builder input can require joining the pieces. |
+| `write_positions` | Streams unchanged ranges directly and batches large interleaved edits in a reusable 32 KiB block. Use a buffered sink. Segmented input streams directly. |
 | `edit_rows` | One BIN copy, view and reference tables per batch and fixed-size rows on the stack. |
 | `influences_to_bytes` | Write one GLB and patch the destination. No editable BIN copy. |
 | `visit_indices`, `visit_positions`, `visit_influences` | Fixed-size blocks and metadata. The caller budgets any collected results. |
@@ -92,12 +92,24 @@ Seven paired Cadenza replay runs with the same expected output had median peak w
 These results apply to the measured operations. Sparse expansion and full validation have different costs.
 Typed metadata omits most fields, while the editable path retains the entire tree. Measure the layouts and edit patterns you actually ship.
 
+## Segmented output in 0.9
+
+The [finished model guide](FINISHED.md) covers allocation and ownership. The allocation benchmark measures packed and
+strided segmented writes separately from output-vector allocation. It also checks allocation-free cached size and
+write calls against a sink. The integration test compares peak scratch at 300 and 60,000 packed vertices with the
+same metadata layout. A larger JSON document, additional primitives or a growing sink can cost more.
+
+On a separate 600,000-vertex, 19.2 MB skin fixture with two pieces, changing one position and writing to
+a sink took 12,337 bytes of peak live Rust heap in 0.9 and 19,211,841 in 0.8. Comparing two prebuilt
+segmented readers of the same model took 192 bytes and 38,400,232 bytes respectively. Inputs and
+replacement points were prepared before measurement. On the 128-mesh fixture the cached size and
+sink write took zero allocations. Borrowing the finished reader took two allocations for descriptors and offsets.
+
 ## Compare versions
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The two baselines are 0.6 with owned BIN assembly
-and the 0.7 consumer revision. No registry benchmark library or consumer checkout is needed.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7 and 0.8. No registry benchmark library or consumer checkout is needed.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same

@@ -14,4 +14,6 @@
 
 The 0.8 APIs adapt sampler, bind, morph and storage-table handling from Overtone `7beb39d9370d450e0c63218b507160778736da5e` and accessor preflight from Cadenza `dff220ed991045dc08e5a07cf9d8773255cf7031`. Both consumers retain their application policies.
 
+The 0.9 finished model and mesh assembly APIs adapt the segmented writer and append sequence in Overtone `c06f30c32b35530fa82322230571513e02091671`. The library leaves custom member order, seals and naming to callers.
+
 Contributions use [GPL-3.0-or-later](../LICENSE). The tests construct their own geometry.

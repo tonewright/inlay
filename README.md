@@ -1,6 +1,6 @@
 # Inlay
 
-**Status — built · 2026-12-25.** A private Rust library for reading, building and editing glTF 2.0 binary files (GLB). The API is experimental.
+**Status — built · 2026-12-25.** Inlay is a Rust library for reading, building and editing glTF 2.0 binary files (GLB). The pre-1.0 API is distributed through Git.
 
 Inlay edits positions, joint palettes and skin weights while preserving vertex order and unrelated attributes.
 It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
@@ -19,30 +19,29 @@ Use `cargo run --locked --example triangle -- target/triangle` to inspect three 
 | Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
 | Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
 
-Version 0.8 adds [reusable geometry checks, paired rows and typed animation tracks](docs/STREAMS.md).
-Builders can transfer storage tables with `Bin::finish`. Update `Channel` literals and patterns for its new `sampler` field.
-Version 0.7 introduced [checked row transforms, streaming and animation channels](docs/VALIDATION.md#import-and-row-editing-in-07),
-[direct skin output](docs/SKIN.md) and opt-in compact sparse morphs. The 0.6 API remains available.
-The library and its tests have no gltf-rs dependency. Only the standalone comparison workspace uses it.
-For projects on 0.4, version 0.5 changed builder and error APIs. Read the [migration guide](docs/VALIDATION.md#upgrading-from-04)
-and [changelog](CHANGELOG.md) before updating. For files from other authors, bound input length and use
+Inlay 0.9 streams edits across segmented buffers, compares unchanged bytes without joining them, and checks
+mesh-local references before appending. The [finished model guide](docs/FINISHED.md) shows how to write
+the same model more than once or lend it to a reader. Existing 0.8 calls remain available.
+
+The library builds independently. Only the standalone comparison workspace uses gltf-rs.
+For earlier API changes see the [changelog](CHANGELOG.md). For files from other authors, bound input length and use
 `Parsed::of_with_limits` followed by `validate`. A full glTF schema check is separate.
 
 ## Benchmarks against gltf-rs
 
-The recorded comparison uses Inlay 0.8 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
+The recorded comparison uses Inlay 0.9 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
 Times are medians of five runs of 15 alternating batches on a shared Windows i9-13900KF pinned to one logical CPU with Rust 1.95. Lower is faster.
 
 | Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
 | --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 3.85 | 8.59 | 2.23× |
-| Open and read positions | 80.33 | 370.63 | 4.61× |
-| Read positions from an existing index | 71.48 | 359.08 | 5.02× |
-| Read triangle indices | 26.21 | 95.69 | 3.65× |
-| Expand a sparse morph | 25.65 | 301.24 | 11.74× |
-| Assemble a GLB in a new vector | 464.85 | 465.95 | 1.00× |
-| Assemble into a reused vector | 81.61 | 82.06 | 1.01× |
-| Prepare and wrap an owned BIN | 751.14 | 1267.15 | 1.69× |
+| Parse editable JSON and rename a mesh | 7.11 | 16.73 | 2.35× |
+| Open and read positions | 112.49 | 479.03 | 4.26× |
+| Read positions from an existing index | 96.88 | 431.71 | 4.46× |
+| Read triangle indices | 36.96 | 172.40 | 4.66× |
+| Expand a sparse morph | 35.38 | 410.45 | 11.60× |
+| Assemble a GLB in a new vector | 556.24 | 570.30 | 1.03× |
+| Assemble into a reused vector | 97.78 | 96.62 | 0.99× |
+| Prepare and wrap an owned BIN | 871.20 | 1326.60 | 1.52× |
 
 The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
 `GeometryReader`. Borrowed chunk assembly was close overall and gltf-rs won some trials.
@@ -52,6 +51,22 @@ before filling it. `glb::wrap_bin` then frames the payload in place with zero ad
 A separate 0.4 read-only comparison collected the same mesh names from this fixture in 2.76 µs with
 `Metadata`, 8.25 µs with gltf-rs and 13.68 µs with ugltf 0.0.1-beta. The parsers build different
 representations. See the [benchmark record](docs/BENCHMARKS.md) for other sizes and tradeoffs.
+
+### Editing a segmented BIN
+
+Five paired runs against Inlay 0.8 on the same machine used two borrowed pieces per model. The first
+piece contained the position records. Both versions wrote identical files and accepted the same edit.
+The table reports median times and the median of the five paired changes separately.
+
+| 60,000 vertices | 0.8 (µs) | 0.9 (µs) | Time saved |
+| --- | ---: | ---: | ---: |
+| Compare packed source to edited file | 675.75 | 40.38 | 94.3% |
+| Compare strided source to edited file | 1,955.87 | 392.43 | 79.9% |
+| Edit packed positions into a vector | 1,558.15 | 1,010.00 | 36.5% |
+| Edit strided positions into a vector | 2,615.00 | 1,558.15 | 40.3% |
+
+Use [the history harness](docs/PERFORMANCE.md#compare-versions) to repeat the measurements.
+For streaming and temporary heap limits, see [finished models](docs/FINISHED.md).
 
 ## Lift a mesh by ten centimetres
 
@@ -80,6 +95,8 @@ fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
 | Read or append morphs | `target_names`, `morph_positions`, `Accessor::moved`, `append_position_morph` |
 | Edit arbitrary JSON while borrowing the BIN | `Editable::of`, `document_mut`, `write_to` |
 | Turn an owned BIN vector into a GLB | `glb::wrap_bin` with capacity from `glb::length` |
+| Append a mesh with local accessor IDs | `Bin::append_mesh` |
+| Finish, inspect and stream a builder result | `Bin::finish_glb`, `Glb::parsed`, `Glb::size`, `Glb::write_to` |
 | Assemble pre-encoded JSON and BIN | `glb::Frame::new`, `slices`, `assemble_into`, `to_vec` |
 | Stream to a writer | `Parsed::write_to`, `Parsed::write_positions` |
 | Inspect or assemble a binary model | `Parsed::of`, `Parsed::built`, `Bin`, `glb::write` |
@@ -105,7 +122,7 @@ live heap. See [measurements and limitations](docs/PERFORMANCE.md).
 ## Build and integrate
 
 Use the pinned Rust toolchain on little-endian Windows, Linux or macOS. Run `cargo test --locked` from a clean checkout.
-A consumer with read access to this repository can pin a reviewed revision in its Cargo manifest.
+Pin a reviewed Git revision in your Cargo manifest. Registry publication is disabled.
 
 ```toml
 [dependencies]

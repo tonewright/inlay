@@ -34,6 +34,13 @@ jobs:
       - run: cargo test --locked -p inlay
       - run: cargo test --locked -p inlay --no-default-features
       - run: cargo doc --locked -p inlay --no-deps --lib
+      - name: Save browsable API documentation
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@v7
+        with:
+          name: inlay-rustdoc
+          path: target/doc
+          if-no-files-found: error
       - run: cargo doc --locked -p inlay --no-deps --lib --no-default-features
       - run: cargo run --locked --example workflows
       - run: cargo run --locked --example workflows --no-default-features
@@ -99,9 +106,9 @@ jobs:
           echo "3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b  $RUNNER_TEMP/$file" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" cargo-semver-checks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Check both supported APIs against the 0.5 baseline
+      - name: Check both supported APIs against the 0.8 baseline
         env:
-          BASE: 9e852faa990d2a8ecf072c96b06b12bd503427be
+          BASE: 7394634684218ec67b69f76b6e98eb8561b3eadf
         run: |
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --all-features
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --only-explicit-features

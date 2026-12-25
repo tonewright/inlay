@@ -2,6 +2,14 @@
 
 **Status — record · 2026-12-24.** An isolated Rust probe exercised the two consumer revisions in [provenance](PROVENANCE.md) with Inlay on Windows. The projects retained their existing dependencies.
 
+## 0.9 compatibility
+
+Disposable Windows builds of the existing Overtone GLB and Blender adapters passed 126 and 47 tests, respectively.
+Five cases requiring private inputs were excluded. Three full mirror conversions and three target matching runs
+matched the 0.8 bytes or complete mapping. The independent Blender 5.1.2 triangle round trip also passed.
+Cadenza reproduced five saved GLBs and one CSV byte for byte with all 257 grid states clear.
+These checks exercise existing call sites. The host dependency graph and pins remain unchanged.
+
 ## Procedure
 
 1. Use the synthetic `Sample` triangle in Cadenza's `tests/fixture/mod.rs`. Serialize its starting model once through Overtone.
@@ -31,11 +39,11 @@ Use `append_position_rows` when generating a delta for each vertex and retaining
 ## Consumer checks in 0.6
 
 On Windows the Overtone migration based on `ef96f8a74` retained the native model hash test. Two local
-Yangyang exports matched the original exporter byte for byte. The original host failed both skin regressions.
+model exports matched the original exporter byte for byte. The original host failed both skin regressions.
 The adapter now preserves implicit identities and rejects joint 256 when the destination is one byte wide.
 The overflow case previously passed structural validation with the wrong bone. Read back the selected joint.
 
-An isolated Cadenza run against a 0.6 candidate matched five saved Changli and Cheongsam GLBs and all
+An isolated Cadenza run against a 0.6 candidate matched five saved GLBs and all
 257 control rows byte for byte. The host retained its mesh selection and replay checks. This covers the
 tested inputs only. An explicit palette extension can change the number of appended matrix blocks.
 A position edit with unchanged extrema may preserve source JSON that the older host rewrote.

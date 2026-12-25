@@ -480,28 +480,4 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
     }
 }
 
-/// Shift all accessor references in a mesh. Invalid indices leave the mesh unchanged.
-pub fn rebase(mesh: &mut Value, base: usize) -> Result<(), ReadError> {
-    let bad = || invalid("/meshes/primitives", "invalid accessor reference or offset");
-    let mut changes = Vec::new();
-    let primitives = mesh.get_mut("primitives").and_then(Value::as_array_mut).ok_or_else(bad)?;
-    for primitive in primitives {
-        if primitive.get("attributes").is_none() { return Err(bad()); }
-        for (key, field) in primitive.as_object_mut().ok_or_else(bad)? {
-            match key.as_str() {
-                "attributes" => changes.extend(field.as_object_mut().ok_or_else(bad)?.values_mut()),
-                "indices" => changes.push(field),
-                "targets" => for target in field.as_array_mut().ok_or_else(bad)? {
-                    changes.extend(target.as_object_mut().ok_or_else(bad)?.values_mut());
-                },
-                _ => (),
-            }
-        }
-    }
-    let base = base as u64;
-    if changes.iter().any(|v| v.as_u64().and_then(|i| i.checked_add(base)).is_none_or(|i| i > u32::MAX as u64)) {
-        return Err(bad());
-    }
-    for v in changes { *v = json!(v.as_u64().unwrap() + base); }
-    Ok(())
-}
+pub use crate::mesh::rebase;

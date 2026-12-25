@@ -4,8 +4,8 @@
 
 ## 0.8 consumer and heap measurements
 
-The [README comparison](../README.md#benchmarks-against-gltf-rs) uses five paired runs. Visiting 4,616 nonzero deltas on a resolved sparse accessor used zero heap allocations.
-The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun both consumer baselines.
+The 0.8 comparison used five paired runs. Visiting 4,616 nonzero deltas on a resolved sparse accessor used zero heap allocations.
+The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun the consumer baselines.
 
 ## 0.7 consumer and heap measurements
 
