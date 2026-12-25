@@ -27,6 +27,10 @@ fn normalized_rotation_and_distinct_time_budget() {
     p.validate_document().unwrap();
     let c = p.animation_channels(0).unwrap()[0];
     assert_eq!((c.node,c.input,c.output,c.path,c.interpolation),(0,0,1,"rotation","LINEAR"));
+    let mut samplers=p.samplers(0,40).unwrap();
+    samplers.load(0).unwrap();
+    let rotation=samplers.track(0,inlay::Property::Rotation).unwrap();
+    assert_eq!(rotation.key(0).unwrap().value,[0.,0.,0.,1.]);
     let clip = p.document()["animations"][0].clone();
     p.document_mut()["animations"].as_array_mut().unwrap().push(clip);
     p.validate_references().unwrap();

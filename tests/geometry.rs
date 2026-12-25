@@ -214,3 +214,24 @@ fn validation_precedes_output_and_sink_errors_propagate() {
     Parsed::of(&dest).unwrap().write_to(&mut same).unwrap();
     assert_eq!(same, dest);
 }
+
+#[test]
+fn retained_geometry_reuses_checked_streams() {
+    let model=make();
+    model.check_accessor_counts(3).unwrap();
+    assert!(model.check_accessor_counts(2).is_err());
+    let view=model.checked_geometry().unwrap();
+    assert!(view.primitives(1).is_err());
+    assert!(view.accessor(100).is_err());
+    let list=view.primitives(0).unwrap();
+    let p=&list[0];
+    assert_eq!((p.vertices(),p.mode(),p.targets()),(3,4,1));
+    assert_eq!(p.target(0,"POSITION").unwrap().count(),3);
+    assert!(p.target(0,"NORMAL").is_none());
+    let mut xyz=vec![];
+    p.visit_positions(|_,rows|{xyz.extend_from_slice(rows);Ok(())}).unwrap();
+    assert_eq!(xyz,model.positions(0).unwrap()[..3]);
+    let mut corners=vec![];
+    p.visit_indices(|rows|{corners.extend_from_slice(rows);Ok(())}).unwrap();
+    assert_eq!(corners,model.triangle_indices(0,0).unwrap());
+}

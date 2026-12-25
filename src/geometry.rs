@@ -35,7 +35,7 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
     })
 }
 
-fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     let restart = match a.component_type() { 5121 => 255, 5123 => 65535, _ => u32::MAX };
     let mut ids = [0; 1024];
@@ -68,7 +68,7 @@ pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: 
     })
 }
 
-fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palette:usize, path:&str,
+pub(crate) fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palette:usize, path:&str,
     mut visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
     let mut ids = [[0; 4]; 256];
     let mut weights = [[0.; 4]; 256];
@@ -90,7 +90,7 @@ fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palette:usize, pa
 }
 
 pub(crate) fn check_bind(a: &Accessor<'_>, n: usize, skin: usize) -> Result<()> {
-    if a.component_type() != 5126 || a.width() != 16 || a.count() < n {
+    if !a.covers_joints(n) {
         return Err(invalid(format!("/skins/{skin}/inverseBindMatrices"), "invalid bind matrices"));
     }
     Ok(())
@@ -181,19 +181,11 @@ impl Parsed<'_> {
 
     /// Visit finite POSITION rows with their starting vertex. Discard partial results on error.
     pub fn visit_positions(&self, mesh:usize, primitive:usize,
-        mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
+        visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let a=self.attribute(mesh,primitive,"POSITION")?;
         if a.component_type()!=5126 || a.width()!=3 {return Err(invalid("/POSITION","expected float VEC3"));}
         self.check_work(a.count())?;
-        let mut rows=[[0.;3];512];
-        for start in (0..a.count()).step_by(rows.len()) {
-            let end=start.saturating_add(rows.len()).min(a.count());
-            let part=&mut rows[..end-start];
-            a.floats(start..end,part)?;
-            if !part.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/POSITION","nonfinite position"));}
-            visit(start,part)?;
-        }
-        Ok(a.count())
+        a.position_blocks(visit)
     }
 
     /// Column-major inverse bind matrices, one per joint. None means implicit identities.
@@ -203,12 +195,7 @@ impl Parsed<'_> {
             invalid(format!("/skins/{skin}/joints"), "missing joints"))?.len();
         let Some(id) = value.get("inverseBindMatrices") else { return Ok(None) };
         let a = self.accessor(number(id, "inverseBindMatrices")?)?;
-        check_bind(&a, n, skin)?;
-        budget(n, 64, self.limits.decoded_bytes)?;
-        let mut values = vec![[0.; 16]; n];
-        a.floats(0..n, &mut values)?;
-        if !values.iter().flatten().all(|v| v.is_finite()) { return Err(invalid("/skins", "nonfinite inverse bind matrices")); }
-        Ok(Some(values))
+        a.bind_matrices(n).map(Some)
     }
 
     /// The optional targetNames array, checked against every primitive's target count.
@@ -244,4 +231,36 @@ impl Parsed<'_> {
         a.check_finite()?;
         Ok(a)
     }
+}
+
+impl Accessor<'_> {
+    fn covers_joints(&self, n:usize) -> bool {
+        self.component_type()==5126 && self.width()==16 && self.count()>=n
+    }
+
+    /// Decode the first matrix per joint. Rejects short, nonfinite or non-float MAT4 streams.
+    pub fn bind_matrices(&self, joints:usize) -> Result<Vec<[f32;16]>> {
+        if !self.covers_joints(joints) {
+            return Err(invalid("/inverseBindMatrices","invalid bind matrices"));
+        }
+        budget(joints,64,self.limit)?;
+        let mut values=vec![[0.;16];joints];
+        self.floats(0..joints,&mut values)?;
+        if !values.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/inverseBindMatrices","nonfinite matrix"));}
+        Ok(values)
+    }
+
+    pub(crate) fn position_blocks(&self,mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
+        let a=self;
+        let mut rows=[[0.;3];512];
+        for start in (0..a.count()).step_by(rows.len()) {
+            let end=start.saturating_add(rows.len()).min(a.count());
+            let part=&mut rows[..end-start];
+            a.floats(start..end,part)?;
+            if !part.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/POSITION","nonfinite position"));}
+            visit(start,part)?;
+        }
+        Ok(a.count())
+    }
+
 }

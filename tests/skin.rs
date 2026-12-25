@@ -46,6 +46,23 @@ fn explicit_and_implicit_binds_stay_in_palette_order() {
     let mut q = Parsed::validated(&output).unwrap();
     assert_eq!(q.inverse_bind_matrices(0).unwrap().unwrap(), [ID,moved]);
     assert_eq!(q.influence_set(0,0,0,2).unwrap(), rows(1));
+    let geo=q.checked_geometry().unwrap();
+    let skins=geo.skins().unwrap();
+    assert_eq!((skins[0].joints,skins[0].matrices),(2,Some(2)));
+    let prim=&geo.primitives(0).unwrap()[0];
+    assert!(prim.indices().is_none());
+    assert!(prim.visit_indices(|_|Ok(())).is_err());
+    let mut ids=[[0;4];3];
+    let mut weights=[[0.;4];3];
+    let j=prim.attribute("JOINTS_0").unwrap();
+    let w=prim.attribute("WEIGHTS_0").unwrap();
+    j.influence_rows(w,0..3,&mut ids,&mut weights).unwrap();
+    assert!(j.influence_rows(w,0..2,&mut ids,&mut weights).is_err());
+    prim.visit_influences(0,2,|start,a,b| {
+        assert_eq!((start,a,b),(0,ids.as_slice(),weights.as_slice()));
+        Ok(())
+    }).unwrap();
+    assert!(prim.visit_influences(1,2,|_,_,_|Ok(())).is_err());
     assert_eq!(q.attribute_f32::<1>(0,0,"_TAG").unwrap(), [[42.];3]);
     q.document_mut()["nodes"].as_array_mut().unwrap().push(json!({}));
     q.document_mut()["nodes"][1]["children"] = json!([2,3]);

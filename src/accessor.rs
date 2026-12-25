@@ -25,8 +25,8 @@ pub struct Accessor<'a> {
     width: usize,
     component: u64,
     normalized: bool,
-    unordered_sparse: bool,
-    bytes: &'a [u8],
+    pub(crate) unordered_sparse: bool,
+    pub(crate) bytes: &'a [u8],
     stride: usize,
     pub(crate) aligned: bool,
     sparse: Option<Sparse<'a>>,
@@ -151,7 +151,14 @@ impl<'a> Accessor<'a> {
                 let valid = match index_component {
                     UNSIGNED_BYTE => ordered(indices.iter().copied().map(u32::from), count),
                     UNSIGNED_SHORT => ordered(indices.as_chunks::<2>().0.iter().map(|&v| u16::from_le_bytes(v) as u32), count),
-                    _ => ordered(indices.as_chunks::<4>().0.iter().map(|&v| u32::from_le_bytes(v)), count),
+                    _ => {
+                        let ids = indices.as_chunks::<4>().0;
+                        let mut bad = false;
+                        for &[a,b] in ids.array_windows() {
+                            bad |= u32::from_le_bytes(a) >= u32::from_le_bytes(b);
+                        }
+                        !bad && ids.last().is_some_and(|&v| (u32::from_le_bytes(v) as usize) < count)
+                    },
                 };
                 if !valid {
                     let bad = || ReadError::Malformed("sparse indices must increase within the accessor".into());
@@ -337,9 +344,16 @@ impl<'a> Accessor<'a> {
     /// Check all stored floating-point components, including sparse data, without expanding zeros.
     pub fn check_finite(&self) -> Result<(), ReadError> {
         if self.component != FLOAT { return Ok(()); }
-        let finite = |raw: &[u8]| raw.as_chunks::<4>().0.iter().all(|v| f32::from_le_bytes(*v).is_finite());
-        if self.bytes.chunks(self.stride).any(|r| !finite(&r[..self.width * 4]))
-            || self.sparse.as_ref().is_some_and(|s| !finite(s.values)) {
+        let invalid = |raw: &[u8]| raw.as_chunks::<4>().0.iter()
+            .fold(false, |bad,v| bad | !f32::from_le_bytes(*v).is_finite());
+        let bad = if self.stride == self.width * 4 {
+            invalid(self.bytes)
+        } else if self.width == 3 {
+            self.bytes.chunks(self.stride).any(|r| invalid(&r[..12]))
+        } else {
+            self.bytes.chunks(self.stride).any(|r| invalid(&r[..self.width * 4]))
+        };
+        if bad || self.sparse.as_ref().is_some_and(|s| invalid(s.values)) {
             return Err(ReadError::Malformed("nonfinite accessor value".into()));
         }
         Ok(())
@@ -435,15 +449,10 @@ impl<'a> Accessor<'a> {
         let isize = size_of(sparse.index_component)?;
         let mut out = Vec::with_capacity(sparse.count);
         if self.component == FLOAT && self.width == 3 {
-            let mut store = |id,raw:&[u8;12]| {
-                if let Some(kept) = keep(id,bytemuck::pod_read_unaligned(raw)) {out.push(kept);}
-            };
-            let rows = sparse.values.as_chunks::<12>().0;
-            match sparse.index_component {
-                UNSIGNED_BYTE => for (&i,v) in sparse.indices.iter().zip(rows) {store(u32::from(i),v);},
-                UNSIGNED_SHORT => for (&i,v) in sparse.indices.as_chunks::<2>().0.iter().zip(rows) {store(u32::from(u16::from_le_bytes(i)),v);},
-                _ => for (&i,v) in sparse.indices.as_chunks::<4>().0.iter().zip(rows) {store(u32::from_le_bytes(i),v);},
-            }
+            self.sparse_xyz(|id,row| {
+                if let Some(kept) = keep(id,row) {out.push(kept);}
+                Ok(())
+            })?;
             return Ok(Some(out));
         }
         for k in 0..sparse.count {
@@ -464,6 +473,20 @@ impl<'a> Accessor<'a> {
         }
         Ok(Some(out))
     }
+    #[inline]
+    pub(crate) fn sparse_xyz(&self, mut visit: impl FnMut(u32,[f32;3])->Result<(),ReadError>) -> Result<(),ReadError> {
+        if let Some(sparse) = &self.sparse {
+            let mut store = |id,raw:&[u8;12]| visit(id,bytemuck::pod_read_unaligned(raw));
+            let rows = sparse.values.as_chunks::<12>().0;
+            match sparse.index_component {
+                UNSIGNED_BYTE => for (&i,v) in sparse.indices.iter().zip(rows) {store(u32::from(i),v)?;},
+                UNSIGNED_SHORT => for (&i,v) in sparse.indices.as_chunks::<2>().0.iter().zip(rows) {store(u32::from(u16::from_le_bytes(i)),v)?;},
+                _ => for (&i,v) in sparse.indices.as_chunks::<4>().0.iter().zip(rows) {store(u32::from_le_bytes(i),v)?;},
+            }
+        }
+        Ok(())
+    }
+
 }
 
 #[cfg(test)]

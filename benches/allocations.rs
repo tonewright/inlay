@@ -95,6 +95,13 @@ fn main() {
         report("wrap reserved BIN", wrapped);
         measure("validate", || Parsed::validated(&data).unwrap());
         measure("positions", || reader.positions(0).unwrap());
+        let index = parse();
+        measure("cached geometry", || index.checked_geometry().unwrap());
+        let checked = index.checked_geometry().unwrap();
+        let pieces = checked.primitives(0).unwrap();
+        let morph = pieces[0].target(0,"POSITION").unwrap();
+        let heap = measure("visit deltas", || morph.visit_moved(|i,d|{black_box((i,d)); Ok(())}).unwrap());
+        assert_eq!(heap,0);
         measure("sparse to dense", || reader.accessor(2).unwrap().values().unwrap());
         let owned = measure("owned edit", || parse().with_positions(0,&points).unwrap().to_bytes().unwrap());
         let direct = measure("direct edit", || parse().positions_to_bytes(0,&points).unwrap());

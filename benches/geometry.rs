@@ -79,6 +79,15 @@ fn main() {
         };
         let compact = append(inlay::MorphIndices::Compact);
         let compact_id = compact.document()["accessors"].as_array().unwrap().len()-1;
+        let checked = model.checked_geometry().unwrap();
+        let primitives = checked.primitives(0).unwrap();
+        let morph = primitives[0].target(0,"POSITION").unwrap();
+        let mut total=0;
+        morph.visit_moved(|_,_| {total+=1; Ok(())}).unwrap();
+        assert_eq!(total,moved.len());
+        bench("cached geometry",bytes,||model.checked_geometry().unwrap());
+        bench("cached positions",n*12,||primitives[0].visit_positions(|_,rows|{black_box(rows); Ok(())}).unwrap());
+        bench("visit deltas",total*16,||morph.visit_moved(|i,d|{black_box((i,d)); Ok(())}).unwrap());
         bench("storage checks", bytes, || model.validate_storage().unwrap());
         bench("document checks", bytes, || model.validate_document().unwrap());
         bench("visit positions", n*12, || model.visit_positions(0,0,|_,rows| { black_box(rows); Ok(()) }).unwrap());

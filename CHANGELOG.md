@@ -2,6 +2,15 @@
 
 **Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
 
+## 0.8.0
+
+- Decode dense positions without a preliminary zero fill. Check packed floats and ordered u32 sparse indices in batches.
+- Reuse validated accessor tables, inspect primitive and skin metadata, cap each accessor and stream paired rows or nonzero deltas.
+- Read selected animation tracks with a shared allocation budget. Preserve cubic tangents and reject incomplete or excess output records.
+- Build shared-clock animations and transfer builder tables into the finished document without cloning them.
+- Update downstream `Channel` literals and exhaustive patterns for the new `sampler` field. See [migration and usage](docs/STREAMS.md).
+- Compare consumer configurations against pinned 0.6 and 0.7 trees with `python tools/history.py`.
+
 ## 0.7.0
 
 - Transform fixed-size float rows in one checked batch. Reverse packed triangle indices and reject unsupported storage before returning output.
