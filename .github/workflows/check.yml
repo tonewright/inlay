@@ -77,8 +77,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - run: cargo test --manifest-path tools/comparison/Cargo.toml --locked --test generated
       - run: python3 tools/corpus.py
-      - run: cargo test --locked --test interoperability -- --ignored khronos
+      - run: cargo test --manifest-path tools/comparison/Cargo.toml --locked --test interoperability -- --ignored khronos
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends blender python3-numpy
       - run: python3 tools/blender.py
 
@@ -119,6 +120,7 @@ jobs:
           rustc -vV > target/metrics/environment.txt
           lscpu >> target/metrics/environment.txt
           cargo bench --locked --bench geometry | tee target/metrics/timings.txt
+          cargo bench --manifest-path tools/comparison/Cargo.toml --locked --bench geometry | tee target/metrics/comparison.txt
           cargo bench --locked --bench allocations | tee target/metrics/heap.txt
       - uses: actions/upload-artifact@v7
         with:

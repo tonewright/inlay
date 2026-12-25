@@ -28,7 +28,7 @@ with tarfile.open(directory / f"{prefix}.crate", "r:gz") as archive:
     paths = {Path(m.name).relative_to(prefix).as_posix() for m in archive if m.isfile()}
 for name in paths:
     if name in {".cargo_vcs_info.json", "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "LICENSE",
-                "README.md", "CHANGELOG.md", "tools/corpus.sha256", "tools/corpus.py", "tools/blender.py"}:
+                "README.md", "CHANGELOG.md"}:
         continue
     if not re.fullmatch(r"(?:(?:src|examples|benches|tests)/[\w/]+\.rs|docs/[\w-]+\.md)", name):
         raise SystemExit(f"Unexpected package entry {name}")

@@ -16,7 +16,7 @@ continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review su
 
 ## Cut a verified version
 
-1. Set the manifest version and refresh both lockfiles. Start the new entry in [CHANGELOG.md](CHANGELOG.md)
+1. Set the manifest version and refresh the root, fuzz and comparison lockfiles. Start the new entry in [CHANGELOG.md](CHANGELOG.md)
    with a level-two heading containing only the version. Keep its links relative to the repository.
 2. Run [verification](CONTRIBUTING.md#verification) and `python tools/package.py` from a clean checkout.
    Check the output archive, local links and tests in both configurations. Archive contents stay private.

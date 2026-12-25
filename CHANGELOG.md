@@ -2,7 +2,13 @@
 
 **Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
 
-## Unreleased
+## 0.7.0
+
+- Transform fixed-size float rows in one checked batch. Reverse packed triangle indices and reject unsupported storage before returning output.
+- Check document references and animation clocks. Visit positions, triangle indices and joint weights in bounded blocks.
+- Write changed skin rows directly into a GLB and explicitly widen byte joint streams.
+- Stream generated morph rows with signed-zero preservation or append sorted sparse rows with optional compact indices.
+- Isolate gltf-rs in a separate comparison workspace. Native builds, tests and benchmarks use no gltf-rs.
 
 - Assemble a GLB in an owned BIN vector with `glb::wrap_bin`. Reserving the file length up front avoids a second allocation.
 

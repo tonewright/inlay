@@ -10,7 +10,8 @@
 | Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
 | Inspect triangle attributes, edit weights and append joints | Inlay · [skin and triangle guide](SKIN.md) |
 | Check shared storage, apply positions and compare edits | Inlay · `positions` |
-| Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry` |
+| Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry`, `references` |
+| Check animation samplers, transform stored rows and reverse dense triangles | Inlay · `animation`, `rows` |
 | Inspect names, append sparse position morphs and stream edits | Inlay · `metadata`, `morph`, `parsed`, `positions` |
 | Weight-sum tolerance, allowed influence count and mesh layout | Each consumer |
 | Fit identity, exact source digest, permitted meshes, correction stacks, portable shapes and replay math | Cadenza and its separate `mesh-edit` crate |
@@ -35,5 +36,5 @@ fixture tests ship independently of authoring and runtime features.
 ## What ships
 
 The Cargo package contains source, examples, tests, benchmarks, Cargo metadata, the README, changelog, license,
-subject documentation, two optional interoperability scripts and a pinned sample manifest. Local fixtures,
+subject documentation and native tests. Comparison tooling lives in a separate workspace. Local fixtures,
 captures, host adapters and credentials stay outside the package. Registry publishing is disabled.

@@ -37,8 +37,6 @@ fn frame_padding_and_borrowed_slices_match_the_stream_writer() {
             frame.assemble_into(&mut reused);
             assert_eq!(reused, reference);
             assert_eq!(reused.as_ptr(), ptr);
-            let native = gltf::binary::Glb::from_slice(&reference).unwrap();
-            assert_eq!(native.to_vec().unwrap(), reference);
         }
     }
     let limit = u32::MAX as usize - 3;

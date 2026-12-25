@@ -58,10 +58,10 @@ fn compare(bytes: &[u8]) {
 #[test]
 #[ignore = "fetch the pinned samples with python tools/corpus.py"]
 fn khronos() {
-    for line in include_str!("../tools/corpus.sha256").lines() {
+    for line in include_str!("../../corpus.sha256").lines() {
         let name = line.split_whitespace().nth(1).unwrap();
         println!("{name}");
-        compare(&std::fs::read(Path::new("target/corpus").join(name)).unwrap());
+        compare(&std::fs::read(Path::new("../../target/corpus").join(name)).unwrap());
     }
 }
 

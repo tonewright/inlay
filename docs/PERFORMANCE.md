@@ -20,6 +20,10 @@
 | `with_positions` | Keeps the edited model available. The first changed position makes the BIN owned. Serializing to a vector later also allocates the output file. |
 | `positions_to_bytes` | Allocates a final vector and emits unchanged ranges and replacements directly. Packed records copy in bulk. Only the span between the first and last changed records needs patching. |
 | `write_positions` | Streams unchanged ranges directly and batches large interleaved edits in a reusable 32 KiB block. Use a buffered sink. Segmented builder input can require joining the pieces. |
+| `edit_rows` | One BIN copy, view and reference tables per batch and fixed-size rows on the stack. |
+| `influences_to_bytes` | Write one GLB and patch the destination. No editable BIN copy. |
+| `visit_indices`, `visit_positions`, `visit_influences` | Fixed-size blocks and metadata. The caller budgets any collected results. |
+| `append_position_rows`, `append_sparse_morph` | Stage nonzero rows from an iterator or supply a sorted slice directly. |
 | `append_position_morph` | Collects moved vertices and appends aligned pieces. Existing BIN data stays in place. |
 | `write_to` | Writes existing segments without joining them. A modified JSON tree requires a serialized string. |
 
@@ -30,11 +34,11 @@
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
 4. Record machine load, revision, toolchain and input sizes for comparisons. Host profiling should also compare peak working set and hashes for the complete operation.
 
-## Differential measurements in 0.6
+## Differential measurements in 0.7
 
 See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.
 
-The geometry harness also compares Inlay with the gltf-rs `gltf` crate pinned to 1.4.1. Each pair checks
+Run `cargo bench --locked --manifest-path tools/comparison/Cargo.toml --bench geometry` for the separate harness. It compares Inlay with the gltf-rs `gltf` crate pinned to 1.4.1. Each pair checks
 output equality first. The harness alternates the order over 15 batches of at least 5 ms, then reports median
 microseconds and the ratio of gltf-rs time to Inlay time. A ratio above one means Inlay took less time.
 The 128-primitive case measures table and small-primitive overhead. Record sizes for the other three cases

@@ -27,11 +27,11 @@ disable default features and avoid the second JSON implementation.
 
 ## Test tools
 
-The dev dependencies `gltf` 1.4.1 and `allocation-counter` 0.8.1 support differential tests and isolated heap
-measurements. They do not enter the consumer dependency graph. Before adding the comparison there were no
-duplicates. The development graph now includes `syn` 2.0.119 through `gltf-derive` and 3.0.10 through
-`serde_derive`. The production graph still has no duplicate. Recheck with `cargo tree --locked -d` and
-`cargo tree --locked -e normal,build -d`.
+The only library dev dependency is `allocation-counter` 0.8.1. The standalone
+[comparison workspace](https://github.com/tonewright/inlay/tree/main/tools/comparison)
+pins gltf-rs 1.4.1 for differential checks and timings. Its lockfile includes two major versions
+of syn through gltf-derive and serde_derive. It is absent from the library lockfile and package.
+Check each graph separately using `cargo tree --locked` from its root.
 
 The separate [fuzz harness](https://github.com/tonewright/inlay/blob/main/fuzz/Cargo.toml) keeps nightly tooling out of the library build. Its
 [policy](https://github.com/tonewright/inlay/blob/main/fuzz/deny.toml) adds an exact NCSA exception for libfuzzer-sys 0.4.13, which requires NCSA together

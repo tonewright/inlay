@@ -23,6 +23,23 @@ pub enum Transform {
     },
 }
 
+impl Transform {
+    /// Compose the local column-major matrix in translation, rotation, scale order.
+    /// Uses the supplied XYZW quaternion without renormalizing it.
+    pub fn matrix(self) -> [f32; 16] {
+        let (translation, [x, y, z, w], [a, b, c]) = match self {
+            Self::Matrix(m) => return m,
+            Self::Trs { translation, rotation, scale } => (translation, rotation, scale),
+        };
+        [
+            a*(1.-2.*(y*y+z*z)), a*2.*(x*y+w*z), a*2.*(x*z-w*y), 0.,
+            b*2.*(x*y-w*z), b*(1.-2.*(x*x+z*z)), b*2.*(y*z+w*x), 0.,
+            c*2.*(x*z+w*y), c*2.*(y*z-w*x), c*(1.-2.*(x*x+y*y)), 0.,
+            translation[0], translation[1], translation[2], 1.,
+        ]
+    }
+}
+
 /// A borrowed scene node and its optional mesh, skin and parent links.
 #[derive(Debug, PartialEq)]
 pub struct Node<'a> {

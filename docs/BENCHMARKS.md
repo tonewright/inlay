@@ -2,9 +2,22 @@
 
 **Status — record · 2026-12-25.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
 
+## 0.7 consumer and heap measurements
+
+The [README comparison](../README.md#benchmarks-against-gltf-rs) uses the median time per implementation
+from three paired runs. On the 60,000-vertex skin fixture the direct writer lowered measured peak live
+heap from 3,851,957 to 1,932,061 bytes. Visiting the skin stream used 62 bytes of peak heap versus
+1,440,062 for collection. These numbers exclude input data and application-owned results.
+Compact IDs saved 9,232 bytes for a single new 4,616-row target in a 60,000-vertex mesh.
+
+Full Overtone mirror conversion with default features disabled took 21.45, 30.27 and 33.81 ms on
+22.36, 30.15 and 30.37 MB models. The previous loop took 129.43, 183.77 and 190.69 ms.
+Each model used 24 alternating pairs after warmup. Parsing, allocation, transforms and framing were
+timed together. I/O and byte comparisons were excluded. Each result matched the original implementation.
+
 ## Assembly from an owned BIN
 
-The unreleased `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
+Inlay 0.7 `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
 final file length before filling the vector. Inlay moves the BIN inside that allocation. gltf-rs 1.4.1
 receives the same owned vector and creates a separate output with `Glb::to_vec`. Both yield identical
 contiguous files. Inlay 0.6 at `9ddb6fd` used `Frame::to_vec` for this comparison.

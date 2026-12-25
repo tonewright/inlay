@@ -339,16 +339,42 @@ impl<'a> Bin<'a> {
     /// A morph target's positions as a sparse accessor over `vertices`.
     /// `moved` ascends by vertex, as glTF requires of sparse indices.
     pub fn morph(&mut self, vertices: usize, moved: &[(u32, [f32; 3])]) -> Result<usize, ReadError> {
+        self.morph_with_encoding(vertices,moved,crate::MorphIndices::U32)
+    }
+
+    /// Build a sparse morph with explicit index encoding. Compact uses the smallest
+    /// unsigned width that fits the largest stored index, without changing row order.
+    pub fn morph_with_encoding(&mut self, vertices:usize, moved:&[(u32,[f32;3])],
+        encoding:crate::MorphIndices) -> Result<usize,ReadError> {
+        self.encode_morph(vertices, moved, encoding)?;
+        Ok(self.accessors.len() - 1)
+    }
+
+    pub(crate) fn encode_morph(&mut self, vertices:usize, moved:&[(u32,[f32;3])],
+        encoding:crate::MorphIndices) -> Result<([f32;3],[f32;3]),ReadError> {
         if moved.is_empty() || vertices > u32::MAX as usize || moved.windows(2).any(|w| w[0].0 >= w[1].0)
             || moved.iter().any(|(i, v)| *i as usize >= vertices || v.iter().any(|x| !x.is_finite())) {
             return Err(invalid("/sparse", "expected finite, strictly increasing in-range deltas"));
         }
-        self.reserve(moved.len().saturating_mul(16))?;
-        let indices = self.view_u32(moved.len(), None, |out| {
-            for (slot, (at, _)) in out.iter_mut().zip(moved) {
-                *slot = *at;
+        let last = moved[moved.len()-1].0;
+        let width = encoding.width(last) as usize;
+        let component = match width { 1 => UNSIGNED_BYTE, 2 => UNSIGNED_SHORT, _ => UNSIGNED_INT };
+        let bytes = moved.len().saturating_mul(width);
+        self.reserve(moved.len().saturating_mul(12).saturating_add(bytes.saturating_add(3) & !3))?;
+        let offset = self.offset();
+        let indices = match width {
+            1 => {
+                let out = bytemuck::cast_slice_mut::<_,u8>(self.grow(bytes,None)?);
+                for (slot, (at,_)) in out.iter_mut().zip(moved) { *slot = *at as u8; }
+                self.push_view(offset,bytes,None)
             }
-        })?;
+            2 => self.view_u16(moved.len(),None,|out| {
+                for (slot, (at,_)) in out.iter_mut().zip(moved) { *slot = *at as u16; }
+            })?,
+            _ => self.view_u32(moved.len(),None,|out| {
+                for (slot, (at,_)) in out.iter_mut().zip(moved) { *slot = *at; }
+            })?,
+        };
         let every = moved.len() >= vertices;
         let mut min = if every { [f32::INFINITY; 3] } else { [0.0f32; 3] };
         let mut max = if every { [f32::NEG_INFINITY; 3] } else { [0.0f32; 3] };
@@ -371,11 +397,11 @@ impl<'a> Bin<'a> {
             "max": numbers(&max)?,
             "sparse": {
                 "count": moved.len(),
-                "indices": { "bufferView": indices, "componentType": UNSIGNED_INT },
+                "indices": { "bufferView": indices, "componentType": component },
                 "values": { "bufferView": values },
             },
         }));
-        Ok(self.accessors.len() - 1)
+        Ok((min,max))
     }
 
     /// Borrow an accessor and its views from a source model, retaining sparse references

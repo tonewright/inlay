@@ -237,11 +237,14 @@ impl<'a> Accessor<'a> {
             }
         }
         if let Some(s) = &self.sparse
-            && self.component == FLOAT && self.width == W && s.index_component == UNSIGNED_INT
+            && self.component == FLOAT && self.width == W
             && range.start == 0 && range.end == self.count {
-            for (id, value) in s.indices.as_chunks::<4>().0.iter().zip(s.values.chunks_exact(W * 4)) {
-                let row = &mut out[u32::from_le_bytes(*id) as usize];
-                bytemuck::bytes_of_mut(row).copy_from_slice(value);
+            let mut store = |id:usize,value:&[u8]| bytemuck::bytes_of_mut(&mut out[id]).copy_from_slice(value);
+            let rows = s.values.chunks_exact(W*4);
+            match s.index_component {
+                UNSIGNED_BYTE => for (&i,v) in s.indices.iter().zip(rows) { store(i as usize,v); },
+                UNSIGNED_SHORT => for (&i,v) in s.indices.as_chunks::<2>().0.iter().zip(rows) {store(u16::from_le_bytes(i) as usize,v);},
+                _ => for (&i,v) in s.indices.as_chunks::<4>().0.iter().zip(rows) {store(u32::from_le_bytes(i) as usize,v);},
             }
         } else {
             self.each_sparse(range, |at, raw| (0..n).for_each(|c| out[at][c] = Self::float_at(raw, self.component, self.normalized, c)));
@@ -431,12 +434,15 @@ impl<'a> Accessor<'a> {
         let element = self.width * size_of(self.component)?;
         let isize = size_of(sparse.index_component)?;
         let mut out = Vec::with_capacity(sparse.count);
-        if sparse.index_component == UNSIGNED_INT && self.component == FLOAT && self.width == 3 {
-            for (at, raw) in sparse.indices.as_chunks::<4>().0.iter().zip(sparse.values.as_chunks::<12>().0) {
-                let f = |c: usize| f32::from_le_bytes([raw[c], raw[c + 1], raw[c + 2], raw[c + 3]]);
-                if let Some(kept) = keep(u32::from_le_bytes(*at), [f(0), f(4), f(8)]) {
-                    out.push(kept);
-                }
+        if self.component == FLOAT && self.width == 3 {
+            let mut store = |id,raw:&[u8;12]| {
+                if let Some(kept) = keep(id,bytemuck::pod_read_unaligned(raw)) {out.push(kept);}
+            };
+            let rows = sparse.values.as_chunks::<12>().0;
+            match sparse.index_component {
+                UNSIGNED_BYTE => for (&i,v) in sparse.indices.iter().zip(rows) {store(u32::from(i),v);},
+                UNSIGNED_SHORT => for (&i,v) in sparse.indices.as_chunks::<2>().0.iter().zip(rows) {store(u32::from(u16::from_le_bytes(i)),v);},
+                _ => for (&i,v) in sparse.indices.as_chunks::<4>().0.iter().zip(rows) {store(u32::from_le_bytes(i),v);},
             }
             return Ok(Some(out));
         }

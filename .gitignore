@@ -1,5 +1,6 @@
 # Builds and local verification
 /target/
+/tools/comparison/target/
 /build/
 /local/
 /exports/
@@ -42,5 +43,6 @@ Thumbs.db
 /.github/validator/node_modules/
 
 /fuzz/target/
+/tools/comparison/target/
 /fuzz/artifacts/
 /fuzz/corpus/

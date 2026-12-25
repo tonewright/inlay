@@ -29,16 +29,24 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
     }
     budget(a.count(), 4, if output.is_some() { a.limit } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output { out.reserve_exact(a.count()); }
+    index_blocks(a, vertices, path, |block| {
+        if let Some(out) = &mut output { out.extend_from_slice(block); }
+        Ok(())
+    })
+}
+
+fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+    if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     let restart = match a.component_type() { 5121 => 255, 5123 => 65535, _ => u32::MAX };
     let mut ids = [0; 1024];
     for start in (0..a.count()).step_by(ids.len()) {
-        let end = (start + ids.len()).min(a.count());
+        let end = start.saturating_add(ids.len()).min(a.count());
         let block = &mut ids[..end - start];
         a.index_range(start..end, block)?;
         if let Some(i) = block.iter().position(|&id| id as usize >= vertices || id == restart) {
             return Err(invalid(path, format!("invalid vertex index at corner {}", start + i)));
         }
-        if let Some(out) = &mut output { out.extend_from_slice(block); }
+        visit(block)?;
     }
     Ok(())
 }
@@ -51,10 +59,21 @@ pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: 
         out.joints.reserve_exact(n);
         out.weights.reserve_exact(n);
     }
+    influence_blocks(j,w,n,palette,path, |_,ids,weights| {
+        if let Some(out) = &mut output {
+            out.joints.extend(ids.iter().map(|v| v.map(|j| j as u16)));
+            out.weights.extend_from_slice(weights);
+        }
+        Ok(())
+    })
+}
+
+fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palette:usize, path:&str,
+    mut visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
     let mut ids = [[0; 4]; 256];
     let mut weights = [[0.; 4]; 256];
     for start in (0..n).step_by(ids.len()) {
-        let end = (start + ids.len()).min(n);
+        let end = start.saturating_add(ids.len()).min(n);
         let ids = &mut ids[..end - start];
         let weights = &mut weights[..end - start];
         j.integers(start..end, ids)?;
@@ -65,10 +84,7 @@ pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: 
         if let Some(i) = weights.iter().position(|row| row.iter().any(|v| !(0.0..=1.0).contains(v))) {
             return Err(invalid(path, format!("invalid weights at vertex {}", start + i)));
         }
-        if let Some(out) = &mut output {
-            out.joints.extend(ids.iter().map(|v| v.map(|j| j as u16)));
-            out.weights.extend_from_slice(weights);
-        }
+        visit(start,ids,weights)?;
     }
     Ok(())
 }
@@ -123,6 +139,61 @@ impl Parsed<'_> {
         let mut out = InfluenceSet { joints: Vec::new(), weights: Vec::new() };
         influences(&j, &w, n, palette_len, &path, Some(&mut out))?;
         Ok(out)
+    }
+
+    /// Visit checked index blocks in file order. A block can split a triangle.
+    /// Returns the corner count. Discard partial results if a later block fails.
+    pub fn visit_indices(&self, mesh:usize, primitive:usize, visit:impl FnMut(&[u32])->Result<()>) -> Result<usize> {
+        let p = &self.document["meshes"][mesh]["primitives"][primitive];
+        let path = format!("/meshes/{mesh}/primitives/{primitive}/indices");
+        let a = self.accessor(number(&p["indices"], "primitive indices")?)?;
+        if p.get("mode").is_some_and(|v| v!=4) || !a.count().is_multiple_of(3) {
+            return Err(invalid(path,"expected complete triangles"));
+        }
+        self.check_work(a.count())?;
+        index_blocks(&a,self.attribute(mesh,primitive,"POSITION")?.count(),&path,visit)?;
+        Ok(a.count())
+    }
+
+    /// Check indexed triangles without collecting the corners. Return the number of triangles.
+    pub fn check_triangles(&self, mesh:usize, primitive:usize) -> Result<usize> {
+        self.visit_indices(mesh,primitive, |_| Ok(())).map(|n| n/3)
+    }
+
+    fn check_work(&self, n:usize) -> Result<()> {
+        let limit=self.limits.validation_elements;
+        if n>limit {return Err(ReadError::ValidationLimit {limit});}
+        Ok(())
+    }
+
+    /// Visit checked four-lane sets with the first vertex number of each block.
+    /// Joint slots are decoded as unsigned integers. Discard partial results on error.
+    pub fn visit_influences(&self, mesh:usize, primitive:usize, set:usize, palette:usize,
+        visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
+        let j=self.attribute(mesh,primitive,&format!("JOINTS_{set}"))?;
+        let w=self.attribute(mesh,primitive,&format!("WEIGHTS_{set}"))?;
+        let n=self.attribute(mesh,primitive,"POSITION")?.count();
+        let path=format!("/meshes/{mesh}/primitives/{primitive}/attributes");
+        if !check_joints(&j,&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
+        self.check_work(n)?;
+        influence_blocks(&j,&w,n,palette,&path,visit)
+    }
+
+    /// Visit finite POSITION rows with their starting vertex. Discard partial results on error.
+    pub fn visit_positions(&self, mesh:usize, primitive:usize,
+        mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
+        let a=self.attribute(mesh,primitive,"POSITION")?;
+        if a.component_type()!=5126 || a.width()!=3 {return Err(invalid("/POSITION","expected float VEC3"));}
+        self.check_work(a.count())?;
+        let mut rows=[[0.;3];512];
+        for start in (0..a.count()).step_by(rows.len()) {
+            let end=start.saturating_add(rows.len()).min(a.count());
+            let part=&mut rows[..end-start];
+            a.floats(start..end,part)?;
+            if !part.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/POSITION","nonfinite position"));}
+            visit(start,part)?;
+        }
+        Ok(a.count())
     }
 
     /// Column-major inverse bind matrices, one per joint. None means implicit identities.

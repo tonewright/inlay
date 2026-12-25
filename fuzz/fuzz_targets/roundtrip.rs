@@ -25,6 +25,17 @@ fuzz_target!(|bytes: &[u8]| {
         if total.is_none_or(|n| n > 65_536) { return; }
     }
     if p.validate().is_err() { return; }
+    let _ = p.validate_references();
+    if let Ok(primitives) = p.primitives(0) && let Some(first) = primitives.first() {
+        let bin = p.bin().whole();
+        if let Ok(unchanged) = inlay::edit_rows(p.document(), &bin, bin.len(), |r|
+            r.transform::<3>(first.positions, |xyz| xyz)) {
+            assert_eq!(unchanged, &*bin);
+        }
+        if let Ok(indices) = p.triangle_indices(0, 0) {
+            assert_eq!(p.check_triangles(0, 0).unwrap(), indices.len()/3);
+        }
+    }
     if let Ok(points) = p.positions(0) {
         if let Ok(fast) = fast {
             let other = fast.positions(0).unwrap();

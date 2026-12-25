@@ -56,12 +56,12 @@ Record revisions, differences in serialized output and any unverified behavior.
 CI archives LLVM summaries and LCOV data under `line-coverage`. Set `COVERAGE_BASE` to a local Git revision
 to check modified executable lines in `src`. CI compares a push to its prior tip and a pull request to its base. Changes with at least 20 executable
 lines require 80% changed-line coverage. Review the uncovered list in `target/coverage/changed.json`.
-Generated tests also compare strided and sparse output against gltf-rs.
+To compare the same generated cases with gltf-rs, run `cargo test --locked --release --manifest-path tools/comparison/Cargo.toml --test generated`.
 
 The [independent input procedure](docs/ROUNDTRIP.md#independent-inputs-in-05) includes two optional
-tests. Ordinary `cargo test` leaves them ignored to avoid requiring network access or Blender. CI runs
+tests. Ordinary `cargo test` excludes this workspace to avoid requiring network access or Blender. CI runs
 both explicitly. Dependabot proposes Cargo, validator and workflow updates for manual review.
-Update both Cargo lockfiles together when shared dependencies change.
+Update the root, fuzz and comparison lockfiles together when shared dependencies change.
 
 ## Coverage-guided testing on Linux
 
