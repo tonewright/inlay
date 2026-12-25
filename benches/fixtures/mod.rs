@@ -49,3 +49,17 @@ pub fn skin(n: usize) -> Vec<u8> {
         "skins":[{"joints":[1,2]}],"meshes":[{"primitives":[{"attributes":attributes}]}]});
     Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap()
 }
+
+pub fn finished(count: usize) -> inlay::Glb<'static> {
+    let mut b=Bin::default();
+    let mut meshes=Vec::new();
+    for _ in 0..count {
+        let mut part=Bin::default();
+        let pos=part.floats(Dimensions::Vec3,3,|p| {p[3]=1.;p[7]=1.;}).unwrap();
+        part.bound(pos,&[0.;3],&[1.,1.,0.]).unwrap();
+        let mut mesh=json!({"primitives":[{"attributes":{"POSITION":pos}}]});
+        b.append_mesh(&mut mesh,part).unwrap();
+        meshes.push(mesh);
+    }
+    b.finish_glb(json!({"asset":{"version":"2.0"},"meshes":meshes})).unwrap()
+}

@@ -27,6 +27,20 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
     })
 }
 
+fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
+    let (Some(a),Some(b)) = (left.as_object(),right.as_object()) else {return false};
+    if a.len()!=b.len() || a.iter().any(|(k,v)| k!="accessors" && b.get(k)!=Some(v)) {return false;}
+    let (Some(a),Some(b)) = (left["accessors"].as_array(),right["accessors"].as_array()) else {return false};
+    if a.len()!=b.len() {return false;}
+    let allowed: std::collections::BTreeSet<_> = spans.iter().map(|s|s.accessor).collect();
+    a.iter().zip(b).enumerate().all(|(id,(x,y))| {
+        if !allowed.contains(&id) {return x==y;}
+        let (Some(x),Some(y)) = (x.as_object(),y.as_object()) else {return false};
+        let same = |k:&str| k=="min" || k=="max" || x.get(k)==y.get(k);
+        x.keys().chain(y.keys()).all(|k|same(k))
+    })
+}
+
 impl Span {
     fn resolve(doc: &Value, bin: usize, accessor: usize) -> Result<Self> {
         let a = &doc["accessors"][accessor];
@@ -129,30 +143,29 @@ impl<'a> Parsed<'a> {
     /// All unrelated binary bytes and JSON values must agree, including custom attributes.
     pub fn check_position_changes(&self, edit: &Parsed<'_>, mesh: usize) -> Result<()> {
         let spans = self.checked_spans(mesh)?;
-        edit.check_position_edit(mesh)?;
         let changed = || ReadError::Malformed("edit changed data outside the selected rest positions".into());
         if self.bin().len() != edit.bin().len() { return Err(changed()); }
-        if !(self.original_json.is_some() && self.original_json == edit.original_json) && self.document() != edit.document() {
-            let mut left = self.document().clone();
-            let mut right = edit.document().clone();
-            for s in &spans {
-                for doc in [&mut left, &mut right] {
-                    let accessor = doc["accessors"].get_mut(s.accessor).and_then(Value::as_object_mut)
-                        .ok_or_else(changed)?;
-                    accessor.remove("min");
-                    accessor.remove("max");
-                }
-            }
-            if left != right { return Err(changed()); }
+        if !(self.original_json.is_some() && self.original_json == edit.original_json) && self.document() != edit.document()
+            && !same_metadata(self.document(),edit.document(),&spans) {
+            return Err(changed());
         }
-        let a = self.bin().whole();
-        let b = edit.bin().whole();
+        let mut a = Cursor::new(self.bin().runs());
+        let mut b = Cursor::new(edit.bin().runs());
+        if let [s] = spans.as_slice()
+            && let (Some(x),Some(y)) = (self.bin().at(s.bytes.clone()),edit.bin().at(s.bytes.clone())) {
+            let gaps = s.stride - 12;
+            if !a.equal(&mut b, 0..s.bytes.start)
+                || (gaps != 0 && x[12..].chunks_exact(s.stride).zip(y[12..].chunks_exact(s.stride))
+                    .any(|(x,y)| x[..gaps]!=y[..gaps]))
+                || !a.equal(&mut b,s.bytes.end..self.bin().len()) {return Err(changed());}
+            return Ok(());
+        }
         let mut at = 0;
         for (range, _, _) in runs(spans.iter()) {
-            if range.start < at || a[at..range.start] != b[at..range.start] { return Err(changed()); }
+            if range.start < at || !a.equal(&mut b, at..range.start) { return Err(changed()); }
             at = range.end;
         }
-        if a[at..] != b[at..] { return Err(changed()); }
+        if !a.equal(&mut b, at..self.bin().len()) { return Err(changed()); }
         Ok(())
     }
 
@@ -220,7 +233,7 @@ impl<'a> Parsed<'a> {
 
     /// Stream a checked edit to a writer, borrowing the original BIN for a parsed file.
     /// No bytes are emitted until all edits have passed validation. Discard partial output on I/O error.
-    /// Strided edits use bounded scratch space. Segmented builder data is joined once.
+    /// Strided edits use bounded scratch space. Segmented data streams directly, including padding.
     pub fn write_positions(self, mesh: usize, points: &[[f32;3]], out: &mut impl std::io::Write) -> Result<()> {
         self.emit_positions(mesh,points, |_| Ok(out)).map(drop)
     }
@@ -239,41 +252,80 @@ impl<'a> Parsed<'a> {
             return Ok(out);
         }
         let json = self.json_text()?;
-        let source = self.bin().whole();
+        let source = self.bin();
         let mut out = make(crate::glb::length(json.len(), source.len())?)?;
         edits.sort_unstable_by_key(|(span, _)| span.bytes.start);
         crate::glb::write_payload(&mut out, &json, source.len(), |out| {
-            write_edits(out, &source, &edits)
+            write_edits(out, source, &edits)
         })?;
         Ok(out)
     }
 }
 
-fn write_edits(out: &mut impl Write, source: &[u8], edits: &Edits<'_>) -> io::Result<()> {
-    let mut at = 0;
-    let mut scratch = Vec::new();
-    let mut rest = edits.as_slice();
-    while let Some((span, points)) = rest.first() {
-        let start = span.bytes.start;
-        let mut end = span.bytes.end;
-        let mut n = 1;
-        while n < rest.len() && rest[n].0.bytes.start < end {
-            end = end.max(rest[n].0.bytes.end);
-            n += 1;
-        }
-        out.write_all(&source[at..start])?;
-        if n == 1 && (span.stride == 12 || span.count == 1) {
-            out.write_all(bytemuck::cast_slice(points))?;
-        } else {
-            write_strided(out, source, &rest[..n], start..end, &mut scratch)?;
-        }
-        rest = &rest[n..];
-        at = end;
-    }
-    out.write_all(&source[at..])
+struct Cursor<'a, I> {
+    runs: I,
+    current: &'a [u8],
+    end: usize,
 }
 
-fn write_strided(out: &mut impl Write, source: &[u8], edits: &[(Span, &[[f32; 3]])],
+impl<'a, I: Iterator<Item=&'a [u8]>> Cursor<'a, I> {
+    fn new(runs: I) -> Self {
+        Self { runs, current: &[], end: 0 }
+    }
+
+    fn from(&mut self, at: usize) -> &[u8] {
+        while self.end <= at {
+            let Some(run) = self.runs.next() else { return &[] };
+            self.current = run;
+            self.end += run.len();
+        }
+        &self.current[self.current.len() - (self.end - at)..]
+    }
+
+    fn equal(&mut self, other: &mut Self, range: Range<usize>) -> bool {
+        let mut at = range.start;
+        while at < range.end {
+            let a = self.from(at);
+            let b = other.from(at);
+            let n = a.len().min(b.len()).min(range.end - at);
+            if n == 0 || a[..n] != b[..n] { return false; }
+            at += n;
+        }
+        true
+    }
+}
+
+fn write_edits(out: &mut impl Write, source: crate::Chunk<'_>, edits: &Edits<'_>) -> io::Result<()> {
+    let mut scratch = Vec::new();
+    let mut rest = edits.as_slice();
+    let mut base = 0;
+    for run in source.runs() {
+        let mut at = 0;
+        while let Some((span, points)) = rest.first() {
+            if span.bytes.start >= base + run.len() { break; }
+            let start = span.bytes.start;
+            let mut end = span.bytes.end;
+            let mut n = 1;
+            while n < rest.len() && rest[n].0.bytes.start < end {
+                end = end.max(rest[n].0.bytes.end);
+                n += 1;
+            }
+            out.write_all(&run[at..start-base])?;
+            if n == 1 && (span.stride == 12 || span.count == 1) {
+                out.write_all(bytemuck::cast_slice(points))?;
+            } else {
+                write_strided(out, run, base, &rest[..n], start..end, &mut scratch)?;
+            }
+            rest = &rest[n..];
+            at = end - base;
+        }
+        out.write_all(&run[at..])?;
+        base += run.len();
+    }
+    Ok(())
+}
+
+fn write_strided(out: &mut impl Write, source: &[u8], base: usize, edits: &[(Span, &[[f32; 3]])],
     range: Range<usize>, scratch: &mut Vec<u8>) -> io::Result<()> {
     const BLOCK: usize = 32 * 1024;
     let stride = edits[0].0.stride;
@@ -291,7 +343,7 @@ fn write_strided(out: &mut impl Write, source: &[u8], edits: &[(Span, &[[f32; 3]
             }
         }
         scratch.clear();
-        scratch.extend_from_slice(&source[start..end]);
+        scratch.extend_from_slice(&source[start-base..end-base]);
         for (s, points) in edits {
             if s.bytes.end <= start || s.bytes.start >= end { continue; }
             let first = start.saturating_sub(s.bytes.start).div_ceil(stride);

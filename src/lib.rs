@@ -45,7 +45,8 @@ pub use reader::GeometryReader;
 mod validate;
 mod references;
 mod finish;
-pub use finish::Payload;
+pub use finish::{Glb,Payload};
+mod mesh;
 mod samplers;
 pub use samplers::{AnimationChannel,Interpolation,Key,Property,Samplers,Track};
 mod animation;
@@ -84,7 +85,7 @@ pub enum ReadError {
     Unsupported(String),
     /// A structural or semantic error located by a JSON pointer.
     Invalid {
-        /// Path into the GLB JSON document.
+        /// Path relative to the supplied JSON root, such as a document or a standalone mesh.
         path: String,
         /// Failed requirement.
         reason: String,

@@ -4,7 +4,7 @@
 
 ## Compatibility
 
-The minimum supported Rust version for 0.5 is 1.95.0. Test the declared minimum on all CI platforms.
+The minimum supported Rust version for 0.9 is 1.95.0. Test the declared minimum on all CI platforms.
 Announce any increase with migration instructions in a new minor release before 1.0.
 Keep patch releases source-compatible. Record intentional breaks at minor boundaries.
 Review the error variants, feature defaults and public dependency types together with method signatures.
@@ -13,6 +13,16 @@ The Git package stays `inlay` so existing dependency keys work. The unrelated re
 uses that name. If registry distribution is reconsidered, recheck `inlay-glb` and preserve the Rust
 library target name `inlay`. No registry name is reserved. The [license record](docs/PROVENANCE.md)
 continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review supports a change.
+
+## Before a visibility change
+
+Opening this repository and publishing a package are separate decisions. Keep `publish = false` and the private release workflow guard. No CI job changes visibility.
+
+1. Review every reachable branch, tag and commit, including contributor identities, provenance references, host names and historical model labels. Check rights to redistribute the source and retained notices. Removing text at the tip leaves earlier revisions intact.
+2. Review release notes, attachments, pull requests, comments, CI logs, artifacts and repository settings for material that must stay private. Check private build dependencies and fork permissions. Resolve any exposure before opening the repository.
+3. Establish private reporting channels for outside contributors and test them from a separate account. Update [security reporting](SECURITY.md) and [conduct reporting](CODE_OF_CONDUCT.md) with the verified routes.
+4. Verify a fresh clone on a machine without consumer access. Run [verification](CONTRIBUTING.md#verification), inspect the package and open the Rustdoc artifact at `inlay/index.html`. Use a full clone for version comparisons.
+5. Obtain explicit owner authorization for visibility. Verify branch rules, reporting routes, links and external read access after the change. Review any future public release automation independently.
 
 ## Cut a verified version
 

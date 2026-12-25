@@ -57,6 +57,7 @@ pub struct Bin<'a> {
     done: Vec<Piece<'a>>,
     before: usize,
     attached: Vec<bool>,
+    pub(crate) omitted_view_extensions: bool,
     /// Buffer view records in output order.
     pub(crate) views: Vec<Value>,
     /// Accessor records in output order.
@@ -119,7 +120,8 @@ impl<'a> Bin<'a> {
                 Piece::Bytes(bytes) => Piece::Bytes(Cow::Owned(bytes.into_owned())),
             })
             .collect();
-        Bin { words: self.words, done, before: self.before, attached: self.attached, views: self.views, accessors: self.accessors }
+        Bin { words: self.words, done, before: self.before, attached: self.attached,
+            omitted_view_extensions: self.omitted_view_extensions, views: self.views, accessors: self.accessors }
     }
 
     pub(crate) fn without_tables(self) -> Self {
@@ -188,6 +190,8 @@ impl<'a> Bin<'a> {
     }
 
     /// Borrow a source view and retain its target and stride. Invalid or external views return None.
+    /// Only the core view layout is copied. [Self::append_mesh] refuses an incoming
+    /// part that lost view extensions during this operation.
     pub fn copied_view(&mut self, document: &Value, bytes: impl Into<Chunk<'a>>, at: usize) -> Option<usize> {
         let view = document["bufferViews"].get(at)?;
         let start = crate::accessor::byte_field(view, "byteOffset").ok()?;
@@ -207,6 +211,7 @@ impl<'a> Bin<'a> {
             if buffer.get("uri").is_some() || end as u64 > buffer["byteLength"].as_u64()? { return None; }
         }
         let made = self.raw(bytes.into().at(start..end)?).ok()?;
+        self.omitted_view_extensions |= view.get("extensions").is_some();
         for key in ["byteStride", "target"] {
             if let Some(v) = view.get(key) { self.views[made][key] = v.clone(); }
         }
@@ -442,6 +447,7 @@ impl<'a> Bin<'a> {
         if !part.words.is_empty() {
             self.done.push(Piece::Words(Cow::Owned(part.words)));
         }
+        self.omitted_view_extensions |= part.omitted_view_extensions;
         self.attached.extend(part.attached);
         for mut view in part.views {
             view["byteOffset"] = json!(view["byteOffset"].as_u64().unwrap_or(0) as usize + bytes);
@@ -480,28 +486,4 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
     }
 }
 
-/// Shift all accessor references in a mesh. Invalid indices leave the mesh unchanged.
-pub fn rebase(mesh: &mut Value, base: usize) -> Result<(), ReadError> {
-    let bad = || invalid("/meshes/primitives", "invalid accessor reference or offset");
-    let mut changes = Vec::new();
-    let primitives = mesh.get_mut("primitives").and_then(Value::as_array_mut).ok_or_else(bad)?;
-    for primitive in primitives {
-        if primitive.get("attributes").is_none() { return Err(bad()); }
-        for (key, field) in primitive.as_object_mut().ok_or_else(bad)? {
-            match key.as_str() {
-                "attributes" => changes.extend(field.as_object_mut().ok_or_else(bad)?.values_mut()),
-                "indices" => changes.push(field),
-                "targets" => for target in field.as_array_mut().ok_or_else(bad)? {
-                    changes.extend(target.as_object_mut().ok_or_else(bad)?.values_mut());
-                },
-                _ => (),
-            }
-        }
-    }
-    let base = base as u64;
-    if changes.iter().any(|v| v.as_u64().and_then(|i| i.checked_add(base)).is_none_or(|i| i > u32::MAX as u64)) {
-        return Err(bad());
-    }
-    for v in changes { *v = json!(v.as_u64().unwrap() + base); }
-    Ok(())
-}
+pub use crate::mesh::rebase;

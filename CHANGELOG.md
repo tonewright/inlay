@@ -1,6 +1,15 @@
 # Changelog
 
-**Status — record · 2026-12-24.** Private Git revisions of the Inlay GLB library. Registry publishing is disabled.
+**Status — record · 2026-12-24.** Git revisions of the Inlay GLB library. Registry publishing is disabled.
+
+## 0.9.0
+
+- Check triangle indices in batches and preserve the first failing corner in errors.
+- Stream position edits directly across segmented BIN data. Compare unchanged ranges without flattening either model or cloning whole JSON trees.
+- Reject reversed byte ranges consistently on segmented and contiguous input.
+- Finish an immutable [Glb](docs/FINISHED.md) with lazy JSON serialization, borrowed inspection and ownership transfer.
+- Append mesh-local accessors and rebase references in one checked operation. Failed appends preserve the destination and mesh.
+- Retain 0.8 entry points and both feature configurations. No consumer pin or policy change is required.
 
 ## 0.8.0
 

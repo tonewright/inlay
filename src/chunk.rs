@@ -125,8 +125,9 @@ impl<'a> Chunk<'a> {
     pub fn at(self, range: Range<usize>) -> Option<&'a [u8]> {
         match self.0 {
             Of::Whole(bytes) => bytes.get(range),
-            Of::Pieces { length, .. } if range.is_empty() => (range.end <= length).then_some(&[][..]),
+            Of::Pieces { length, .. } if range.start == range.end => (range.end <= length).then_some(&[][..]),
             Of::Pieces { starts, pieces, .. } => {
+                if range.start > range.end { return None; }
                 let k = starts.partition_point(|&start| start <= range.start).checked_sub(1)?;
                 pieces[k].bytes().get(range.start - starts[k]..range.end - starts[k])
             }
@@ -172,6 +173,9 @@ mod tests {
             assert_eq!(chunk.at(range.clone()), Some(&whole[range]));
         }
         assert_eq!([4..12, 16..24, 21..21].map(|range| chunk.at(range)), [None; 3]);
+        for start in 1..=whole.len()+1 {
+            assert_eq!(chunk.at(start..start-1), None);
+        }
         held.to_mut()[6] = 5;
         assert_eq!(held.chunk().at(4..12), Some(&[2, 0, 5, 0, 7, 8, 9, 10][..]));
     }

@@ -54,6 +54,16 @@ fn main() {
         p
     });
 
+    let done=fixtures::finished(128);
+    let len=done.size().unwrap();
+    println!("128 assembled meshes, {len} bytes");
+    bench("assemble mesh parts",len,|| fixtures::finished(128));
+    bench("borrow finished",len,|| done.parsed());
+    bench("write cached JSON",len,|| {
+        let mut out=Vec::with_capacity(done.size().unwrap());
+        done.write_to(&mut out).unwrap();
+        out
+    });
     let many = fixtures::primitives(128);
     println!("128 primitives, {} bytes", many.len());
     bench("read primitives", many.len(), || inlay::GeometryReader::of(&many).unwrap().positions(0).unwrap());

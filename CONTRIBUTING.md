@@ -33,7 +33,7 @@ python tools/package.py
 git diff --check
 ```
 
-`cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API.
+`cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API. The Linux **Check Inlay** job also archives the default API as `inlay-rustdoc`.
 Use `cargo package --locked --allow-dirty --list` for a preliminary file check before committing. Compare the file list
 with the [package boundary](docs/BOUNDARIES.md#what-ships).
 

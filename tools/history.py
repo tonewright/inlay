@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 stringwright
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Compare this working tree to the two consumer baselines without adding library dependencies."""
+"""Compare this working tree to the consumer baselines without adding library dependencies."""
 import argparse
 from pathlib import Path
 import shutil
@@ -10,6 +10,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 baselines = {
+    "0.8": "b55320047f39bf8844a760d6f5078b73ea56d224",
     "0.6": "9a1f0a881d5a6bddeff3d2c4b1ebcb3cf5d8f5f6",
     "0.7": "b103b10edfb7d1c92b6aadd5dbd58f7958fa5f59",
 }

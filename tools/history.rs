@@ -61,6 +61,22 @@ fn main() {
         both!("direct edit",lib,_p,lib::Parsed::of(&f).unwrap().positions_to_bytes(0,&points).unwrap());
         both!("morph append",lib,_p,{let mut p=lib::Parsed::of(&f).unwrap();p.append_position_morph(0,"Added",1.,&morph).unwrap();p.to_bytes().unwrap()});
         let (doc,bin)=inlay::chunks(&f).unwrap();
+        let cut=doc["bufferViews"][1]["byteOffset"].as_u64().unwrap() as usize;
+        macro_rules! segmented {
+            ($lib:ident) => {{
+                use std::borrow::Cow::Borrowed;
+                use $lib::chunk::Piece::Bytes;
+                $lib::Parsed::built(Borrowed(&doc),vec![Bytes(Borrowed(&bin[..cut])),Bytes(Borrowed(&bin[cut..]))])
+            }}
+        }
+        let split_a=segmented!(inlay);
+        let split_b=segmented!(oldinlay);
+        let edited=segmented!(inlay).positions_to_bytes(0,&points).unwrap();
+        let ea=inlay::Parsed::of(&edited).unwrap();
+        let eb=oldinlay::Parsed::of(&edited).unwrap();
+        pair("compare edit",||a.check_position_changes(&ea,0).unwrap(),||b.check_position_changes(&eb,0).unwrap());
+        pair("compare pieces",||split_a.check_position_changes(&ea,0).unwrap(),||split_b.check_position_changes(&eb,0).unwrap());
+        both!("edit pieces",lib,_p,segmented!(lib).positions_to_bytes(0,&points).unwrap());
         let text=doc.to_string();
         both!("assemble fresh",lib,_p,lib::glb::Frame::new(&text,bin).unwrap().to_vec());
         both!("owned wrap",lib,_p,{let mut bytes=Vec::with_capacity(f.len()+64);bytes.extend_from_slice(bin);lib::glb::wrap_bin(&text,&mut bytes).unwrap();bytes});

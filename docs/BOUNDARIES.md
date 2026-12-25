@@ -5,6 +5,7 @@
 | Operation | Owner |
 | --- | --- |
 | Header, JSON, BIN, padding, segmented buffers | Inlay · `glb`, `parsed`, `editable`, `chunk` |
+| Append mesh parts, cache output JSON and lend segmented models | Inlay · [finished models](FINISHED.md) |
 | Construct views, accessors, skin streams and morphs | Inlay · `bin` |
 | Index read-only geometry and resolve shared storage ranges | Inlay · `reader`, `layout` |
 | Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
