@@ -5,7 +5,7 @@
 ## Start with the subject
 
 1. Read the task and inspect the working tree. Preserve other people's changes.
-2. Search [DECISIONS.md](DECISIONS.md) for the subject, then search again for the decisions it names to find amendments. Read the relevant docs before changing a contract.
+2. Search [DECISIONS.md](DECISIONS.md) for the subject. Read the relevant docs before changing a contract.
 3. Check [project boundaries](docs/BOUNDARIES.md) and find the existing implementation and tests. Search the relevant records before investigating a known failure.
 4. Work on one feature or defect at a time. For concurrent work, use separate Git worktrees and keep build products inside each checkout. Never clear another job's files.
 
@@ -41,8 +41,8 @@ These rules adapt Cadenza's guide to a standalone Cargo workspace. When touching
 
 ## Documentation and records
 
-- Keep guides, subject descriptions, decisions and records distinct. A guide teaches one task. A subject description states current behavior and limits. A decision names alternatives and the chosen boundary. Supersede a built decision with a linked successor. Append to records and retire obsolete entries whole.
-- Open each subject doc with status, date and scope in under 300 characters. Use built, partly built, design, superseded or record. Keep prose under 24,000 characters and each document under 200 lines. Keep index entries and glossary rows under 300 characters.
+- Keep guides, subject descriptions, decisions and records distinct. A guide teaches one task. A subject description states current behavior and limits. A decision names alternatives and the chosen boundary. Rewrite a decision where it stands when it changes, keep its number and list what it replaced among its alternatives. No document amends or supersedes another. Append to records and retire obsolete entries whole.
+- Open each subject doc with status, date and scope in under 300 characters. Use built, partly built, design or record. Keep prose under 24,000 characters and each document under 200 lines. Keep index entries and glossary rows under 300 characters.
 - State each fact in one home and link to it. Update affected docs and their index rows with the code. Define unfamiliar terms on first use. A glossary, when needed, contains only terms, meanings and links to their owners.
 - Write guides in the second person and present tense. Number one action per step and say what success looks like. Use exact UI labels in bold and literal commands, values and messages in backticks. Put specialist troubleshooting last.
 - Record hard-won, reproducible findings beside the subject or in a focused record indexed in DECISIONS. Include conditions, cause and a check. Search before adding a duplicate. Keep change history in Git, current costs in the subject doc and personal preferences outside the repository.
