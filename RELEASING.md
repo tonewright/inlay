@@ -40,16 +40,36 @@ continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review su
 ## Run the workflow
 
 1. In **Actions**, select **Prepare GitHub release** and **Run workflow** on `main`.
-2. Enter the stable package version without the leading `v`. Keep `preview` selected and review the job summary.
+2. Enter the stable package version without the leading `v`. Keep `preview` selected. Review the notes in the job summary and download the `inlay-release-assets-<attempt>` artifact.
 3. When authorized, run the workflow again with the matching mode below.
 
 | Mode | Repository | Result |
 | --- | --- | --- |
-| `preview` | Either | Verifies the package and renders notes. No write job runs. |
-| `private` | Private | Creates a private GitHub release and tag at the checked commit. |
-| `public-draft` | Public | Creates an unpublished draft. Review its target and notes before separately authorizing publication. |
+| `preview` | Either | Builds and tests the assets and renders notes. No write job runs. |
+| `private` | Private | Creates a private release with all three assets and a tag at the checked commit. |
+| `public-draft` | Public | Attaches the assets to an unpublished draft. Review its target and notes before separately authorizing publication. |
 
 The write job rechecks visibility and the tip of `main`. Existing tags, releases or drafts for
 the same version stop the job. Inspect an existing draft before taking further action.
 For a completed release, verify the target and share the full revision and upgrade guidance.
 Use a new version for corrections. To roll back a dependency, restore its manifest and lockfile together.
+
+## Release assets
+
+Each **Prepare GitHub release** run builds a fresh bundle. The write job downloads that run’s
+artifact by ID and verifies the manifest, both payloads and the documentation revision.
+ZIP timestamps can differ between runs. Always use the checksums attached to the same release. **Check Inlay** also builds the same
+bundle for pull requests. A PR preview can refer to GitHub’s temporary merge commit.
+
+| Download | Contents |
+| --- | --- |
+| `inlay-<version>.crate` | Cargo source package tested with both feature settings. Extract it as a gzip-compressed tar archive. |
+| `inlay-<version>-rustdoc.zip` | All-feature API reference built from the unpacked package, plus the license and Git revision. Open `inlay/index.html` after extraction. |
+| `SHA256SUMS` | SHA-256 digests of the two downloads. Run `sha256sum --check SHA256SUMS` in the same directory as the files. |
+
+To reproduce the bundle locally, run `python tools/package.py --assets` from a clean checkout.
+The files appear in `target/release-assets/` by default.
+Use a fresh target directory when changing versions. No registry upload is involved.
+
+If an upload fails, inspect the draft and its attachments before retrying. Do not publish a
+partial draft. Confirm the Git revision and verify both downloaded files against the manifest.

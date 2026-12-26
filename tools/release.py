@@ -21,7 +21,9 @@ def notes(version, changelog, repository, sha):
     return (f"{body}\n\n"
             f"[Installation]({base}README.md#install) · [Validation]({base}docs/VALIDATION.md) · "
             f"[License]({base}LICENSE)\n\n"
-            f"Git revision `{sha}`. This release contains source only.")
+            f"Git revision `{sha}`. Download `inlay-{version}.crate` for the tested source package "
+            f"or `inlay-{version}-rustdoc.zip` for the offline API reference. "
+            "Open `inlay/index.html` after extraction. Verify both downloads with `SHA256SUMS`.")
 
 
 def render(version=None):

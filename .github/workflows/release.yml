@@ -34,6 +34,8 @@ jobs:
       actions: read
     outputs:
       notes: ${{ steps.preview.outputs.notes }}
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      manifest_sha: ${{ steps.preview.outputs.manifest_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +52,7 @@ jobs:
           esac
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh run list --workflow check.yml --event push --branch main --commit "$GITHUB_SHA" -L 1 --json conclusion --jq '.[0].conclusion')" = success
-      - run: python3 tools/package.py
+      - run: python3 tools/package.py --assets
       - name: Check the package version and preview release notes
         id: preview
         env:
@@ -59,6 +61,15 @@ jobs:
           python3 tools/release.py "$VERSION" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
           echo "notes=$(base64 -w0 "$RUNNER_TEMP/notes.md")" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha=$(sha256sum target/release-assets/SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Save the tested source package, API docs and checksums
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inlay-release-assets-${{ github.run_attempt }}
+          path: target/release-assets/
+          if-no-files-found: error
+          compression-level: 0
 
   release:
     needs: verify
@@ -71,6 +82,24 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Fetch this run's verified assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: assets
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Match the verified manifest, filenames and payloads
+        working-directory: assets
+        shell: bash
+        env:
+          MANIFEST_SHA: ${{ needs.verify.outputs.manifest_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s *SHA256SUMS\n' "$MANIFEST_SHA" | sha256sum --check --strict
+          sha256sum --binary "inlay-$VERSION.crate" "inlay-$VERSION-rustdoc.zip" | cmp - SHA256SUMS
+          test "$(unzip -p "inlay-$VERSION-rustdoc.zip" REVISION)" = "$GITHUB_SHA"
       - name: Recheck visibility, revision and tag before creating a release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,4 +125,5 @@ jobs:
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Inlay $VERSION" --notes-file notes.md "${flags[@]}"
+            --title "Inlay $VERSION" --notes-file notes.md "${flags[@]}" \
+            "assets/inlay-$VERSION.crate" "assets/inlay-$VERSION-rustdoc.zip" assets/SHA256SUMS
