@@ -34,7 +34,7 @@ python tools/package.py
 git diff --check
 ```
 
-`cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API. The Linux **Check Inlay** job also archives the default API as `inlay-rustdoc`.
+`cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API. The **package** job in **Check Inlay** uploads the [release preview](RELEASING.md#release-assets), including offline Rustdoc, and verifies the downloaded files.
 Use `cargo package --locked --allow-dirty --list` for a preliminary file check before committing. Run `python tools/package.py` from a clean checkout after committing. Compare the file list
 with the [package boundary](docs/BOUNDARIES.md#what-ships).
 

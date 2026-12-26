@@ -73,6 +73,8 @@ class ReleaseTests(unittest.TestCase):
         result = release.notes("1.0.0", text, "org/lib", "abc")
         self.assertIn("[Guide](https://github.com/org/lib/blob/abc/docs/a.md)", result)
         self.assertNotIn("Older", result)
+        for name in ("inlay-1.0.0.crate", "inlay-1.0.0-rustdoc.zip", "SHA256SUMS"):
+            self.assertIn(name, result)
 
     def test_missing_empty_or_duplicate_notes_fail(self):
         for text in ["## 1.0.1\nNext", "## 1.0.0\n", "## 1.0.0\nA\n## 1.0.0\nB"]:
