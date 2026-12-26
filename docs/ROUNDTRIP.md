@@ -19,6 +19,9 @@ new coordinates are correct. See [editing guarantees](FORMAT.md#editing-and-fide
 1. Run `python tools/corpus.py`. It downloads 12 [Khronos samples](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/6927e3f720516e33929f0361d564a2c075f4b3d2) to `target/corpus` and checks their [hashes](https://github.com/tonewright/inlay/blob/main/tools/corpus.sha256).
 2. Run `cargo test --manifest-path tools/comparison/Cargo.toml --locked --test interoperability -- --ignored khronos`. The [test](https://github.com/tonewright/inlay/blob/main/tools/comparison/tests/interoperability.rs) must pass for all samples.
 
+A cached file must match its pinned SHA-256 digest. The downloader retries a temporary
+failure up to three times. A complete download with the wrong digest fails immediately.
+
 The test compares names, node references, parent links, skin palettes, inverse binds, positions,
 UVs and triangle indices where present. It also checks unchanged output and identical position edits
 on eligible meshes. Each downloaded sample retains its upstream license.

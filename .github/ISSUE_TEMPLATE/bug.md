@@ -3,7 +3,7 @@ name: Report a GLB issue
 about: Unexpected results, rejected inputs or performance regressions
 ---
 
-For sensitive reports use SECURITY.md. Attach only synthetic inputs you can share.
+For sensitive reports use [the security policy](https://github.com/tonewright/inlay/security/policy). Attach only synthetic inputs you can share.
 
 ## What happened
 

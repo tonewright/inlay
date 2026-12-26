@@ -1,5 +1,8 @@
 # Inlay
 
+[![Check Inlay](https://github.com/tonewright/inlay/actions/workflows/check.yml/badge.svg?branch=main&event=push)](https://github.com/tonewright/inlay/actions/workflows/check.yml)
+[![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
 Read, build and edit binary glTF 2.0 files (GLB) in Rust. Change vertex positions or skin weights
 without reordering vertices or overwriting unrelated attributes. Read from a byte slice and write
 to a vector or any `std::io::Write` destination.
@@ -9,8 +12,8 @@ Inlay supports GLB with JSON and at most one embedded binary buffer (BIN). For s
 
 ## Install
 
-Inlay 0.9 requires Rust 1.95 and a little-endian target. If you have access to the private
-repository, add this Git dependency to `Cargo.toml`. This project distributes Inlay through Git only.
+Inlay 0.9 requires Rust 1.95 and a little-endian target. Add this Git dependency to
+`Cargo.toml`. Cargo needs read access to the repository. Inlay is distributed through Git only.
 
 ```toml
 [dependencies]

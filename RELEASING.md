@@ -1,6 +1,6 @@
-# Private releases
+# GitHub releases
 
-**Release policy · 2026-12-26.** This workflow creates a private Git tag and release notes. Cargo registry publication stays disabled.
+**Release policy · 2026-12-26.** Preview the notes for a verified commit on `main`. Creating a release requires a separate manual choice. No workflow changes visibility or publishes to a registry.
 
 ## Compatibility
 
@@ -16,31 +16,40 @@ continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review su
 
 ## Before a visibility change
 
-Opening this repository and publishing a package are separate decisions. Keep `publish = false` and the private release workflow guard. No CI job changes visibility.
+1. Review every reachable branch, tag and commit, including contributor identities, upstream references, project names and historical model labels. Confirm rights to redistribute the source and retained notices. A clean tip leaves earlier revisions intact.
+2. Review release notes, attachments, pull requests, comments, CI logs and artifacts. [GitHub makes Actions history and logs public](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) when visibility changes.
+3. Check that the README revision, API baseline and [history comparisons](tools/history.py) resolve in a fresh clone. If history changes, update the affected references and rerun verification.
+4. Verify the default branch ruleset, required checks and [code owners](.github/CODEOWNERS). Confirm GitHub Actions has read-only defaults. Review fork approvals and the actions permitted to run on contributions.
+5. Check the [contact request](.github/ISSUE_TEMPLATE/contact.md) and agree on a private response channel. Never ask a reporter to put sensitive details in an issue.
+6. Obtain explicit owner authorization before changing visibility. Keep Cargo publishing disabled.
 
-1. Review every reachable branch, tag and commit, including contributor identities, provenance references, project names and historical model labels. Check rights to redistribute the source and retained notices. Removing text at the tip leaves earlier revisions intact.
-2. Review release notes, attachments, pull requests, comments, CI logs, artifacts and repository settings for material that must stay private. Check private build dependencies and fork permissions. Resolve any exposure before opening the repository.
-3. Establish private reporting channels for outside contributors and test them from a separate account. Update [security reporting](SECURITY.md) and [conduct reporting](CODE_OF_CONDUCT.md) with the verified routes.
-4. Verify a fresh clone on a machine with access to this repository alone. Run [verification](CONTRIBUTING.md#verification), inspect the package and open the Rustdoc artifact at `inlay/index.html`. Use a full clone for version comparisons.
-5. Obtain explicit owner authorization for visibility. Verify branch rules, reporting routes, links and external read access after the change. Review any future public release automation independently.
+### At public launch
 
-## Cut a verified version
+1. Enable GitHub private vulnerability reporting in repository settings. Check the [security policy](SECURITY.md) from an outside account and verify that **Report a vulnerability** opens the private form.
+2. Check the [conduct policy](CODE_OF_CONDUCT.md) and contact template from that account. Confirm that a reporter can request contact without describing the incident.
+3. Recheck branch rules, fork workflow approvals, badges and clone access. Run [verification](CONTRIBUTING.md#verification) from a checkout without private repository access.
 
-1. Set the manifest version and refresh the root, fuzz and comparison lockfiles. Start the new entry in [CHANGELOG.md](CHANGELOG.md)
-   with a level-two heading containing only the version. Keep its links relative to the repository.
-2. Run [verification](CONTRIBUTING.md#verification) and `python tools/package.py` from a clean checkout.
-   Check the output archive, local links and tests in both configurations. Archive contents stay private.
-3. Compare the public API with the baseline in [CI](.github/workflows/check.yml) using cargo-semver-checks
-   0.52.0. Run with `--release-type minor` for compatibility checks even across 0.x releases. Review
-   intentional breaks, add migration notes and verify real consumers before advancing that baseline.
-   For a new line, pin the first reviewed implementation commit, then pin the actual release on
-   subsequent development. Also compile downstream consumers because API checks have limited coverage.
-4. Push the reviewed commits to main. Check that the exact commit passes every job in **Check Inlay**.
-5. In **Actions**, choose **Private GitHub release**, select **Run workflow** on main and enter the
-   package version without the leading v. The workflow rechecks privacy, the tip of main, the green
-   push, the changelog and the package. Its write job creates the private Git tag and release notes.
-6. Verify the release target and notes. Give consumers the full revision and upgrade guidance.
-   Roll back by restoring their previous manifest and lockfile. Use a new version for corrections.
+## Prepare a version
 
-No workflow runs `cargo publish`. The docs.rs configuration describes an eventual documentation build.
-Use `cargo doc --locked --no-deps --all-features` locally while the source stays private.
+1. Set the manifest version and refresh the root, fuzz and comparison lockfiles. Start a [changelog](CHANGELOG.md) entry with a level-two heading containing only the version.
+2. Run `python tools/release.py` from the repository root to preview the current version. Check the linked guides and describe any migration steps.
+3. Run [verification](CONTRIBUTING.md#verification) from a clean checkout. Inspect the package, local links and tests with both feature settings.
+4. Compare both public APIs against the [CI baseline](.github/workflows/check.yml) with cargo-semver-checks 0.52.0 and `--release-type minor`. Test downstream builds before advancing the baseline. Record intentional breaks and pin the release revision for subsequent development.
+5. Merge the reviewed PR. Wait for **Check Inlay** to pass on that exact push to `main`.
+
+## Run the workflow
+
+1. In **Actions**, select **Prepare GitHub release** and **Run workflow** on `main`.
+2. Enter the stable package version without the leading `v`. Keep `preview` selected and review the job summary.
+3. When authorized, run the workflow again with the matching mode below.
+
+| Mode | Repository | Result |
+| --- | --- | --- |
+| `preview` | Either | Verifies the package and renders notes. No write job runs. |
+| `private` | Private | Creates a private GitHub release and tag at the checked commit. |
+| `public-draft` | Public | Creates an unpublished draft. Review its target and notes before separately authorizing publication. |
+
+The write job rechecks visibility and the tip of `main`. Existing tags, releases or drafts for
+the same version stop the job. Inspect an existing draft before taking further action.
+For a completed release, verify the target and share the full revision and upgrade guidance.
+Use a new version for corrections. To roll back a dependency, restore its manifest and lockfile together.
