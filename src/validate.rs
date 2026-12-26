@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Core geometry validation, independent of authoring conventions and game layouts.
+//! Check embedded storage, geometry and scene references.
 
 use std::collections::BTreeSet;
 use serde_json::Value;
@@ -196,7 +196,7 @@ impl<'a> Parsed<'a> {
     }
 
     /// Check supported core geometry, finite attributes, references, topology, palettes and morph counts.
-    /// Weight-sum tolerances belong to consumers. Bounds are checked for shape and ordering only.
+    /// Checks the shape and order of bounds. Verify exact extrema and weight sums separately.
     /// This does not certify materials, animation semantics, extensions or authoring policy.
     pub fn validate(&self) -> Result<()> {
         self.checked_geometry().map(drop)

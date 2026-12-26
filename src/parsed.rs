@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A `.glb` as its readers take it: the glTF document and the binary chunk, read from a file's bytes or handed over
-//! by the writer that built them, with no bytes in between.
+//! Read a GLB from bytes or from a document and its binary segments.
 
 use std::borrow::Cow;
 
@@ -12,7 +11,7 @@ use super::accessor::Accessor;
 use super::ReadError;
 use crate::chunk::{Chunk, Held, Piece};
 
-/// A `.glb`'s document and binary chunk.
+/// A JSON document and its optional binary buffer.
 pub struct Parsed<'a> {
     pub(crate) limits: crate::Limits,
     pub(crate) document: Cow<'a, Value>,
@@ -22,7 +21,8 @@ pub struct Parsed<'a> {
 }
 
 impl<'a> Parsed<'a> {
-    /// The `.glb` whose bytes are `data`; refused where they are not a glTF 2 binary.
+    /// Parse a GLB, check framing and buffer declarations, and borrow the original bytes.
+    /// Use [Self::validated] to check geometry as well.
     pub fn of(data: &'a [u8]) -> Result<Parsed<'a>, ReadError> {
         Self::of_with_limits(data, crate::Limits::default())
     }
@@ -45,24 +45,25 @@ impl<'a> Parsed<'a> {
         &self.document
     }
 
-    /// The glTF document, to change before [`Parsed::to_bytes`] writes it with the binary chunk unchanged.
+    /// Access the JSON document for editing. This invalidates the original JSON bytes
+    /// even if you make no changes. Call [Self::validate] after editing geometry references.
     pub fn document_mut(&mut self) -> &mut Value {
         self.original = None;
         self.original_json = None;
         self.document.to_mut()
     }
 
-    /// The binary chunk; empty where the file has none.
+    /// Borrow the binary chunk. A JSON-only GLB returns an empty chunk.
     pub fn bin(&self) -> Chunk<'_> {
         self.bin.chunk()
     }
 
-    /// Accessor `at`, resolved against the binary chunk.
+    /// Resolve accessor `at` against the binary chunk.
     pub fn accessor(&self, at: usize) -> Result<Accessor<'_>, ReadError> {
         Accessor::of(&self.document, self.bin(), at).map(|a| a.limited(self.limits))
     }
 
-    /// Buffer view `view`'s bytes, as an image's are held.
+    /// Borrow the bytes of a buffer view, such as an embedded image.
     pub fn view(&self, view: usize) -> Result<&[u8], ReadError> {
         super::accessor::whole(&self.document, self.bin(), view)
     }
@@ -83,7 +84,7 @@ impl<'a> Parsed<'a> {
         crate::glb::write(out,&json,bin.len(),bin.runs()).map_err(ReadError::Io)
     }
 
-    /// The `.glb` it reads as, in one buffer.
+    /// Serialize the model into a new GLB byte vector.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ReadError> {
         if let Some(original) = self.original { return Ok(original.to_vec()); }
         let json = self.json_text()?;

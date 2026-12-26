@@ -1,6 +1,6 @@
 # Private releases
 
-**Status — built · 2026-12-24.** Source tags and release notes for private Git consumers. Cargo registry publication stays disabled.
+**Release policy · 2026-12-26.** This workflow creates a private Git tag and release notes. Cargo registry publication stays disabled.
 
 ## Compatibility
 
@@ -18,10 +18,10 @@ continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review su
 
 Opening this repository and publishing a package are separate decisions. Keep `publish = false` and the private release workflow guard. No CI job changes visibility.
 
-1. Review every reachable branch, tag and commit, including contributor identities, provenance references, host names and historical model labels. Check rights to redistribute the source and retained notices. Removing text at the tip leaves earlier revisions intact.
+1. Review every reachable branch, tag and commit, including contributor identities, provenance references, project names and historical model labels. Check rights to redistribute the source and retained notices. Removing text at the tip leaves earlier revisions intact.
 2. Review release notes, attachments, pull requests, comments, CI logs, artifacts and repository settings for material that must stay private. Check private build dependencies and fork permissions. Resolve any exposure before opening the repository.
 3. Establish private reporting channels for outside contributors and test them from a separate account. Update [security reporting](SECURITY.md) and [conduct reporting](CODE_OF_CONDUCT.md) with the verified routes.
-4. Verify a fresh clone on a machine without consumer access. Run [verification](CONTRIBUTING.md#verification), inspect the package and open the Rustdoc artifact at `inlay/index.html`. Use a full clone for version comparisons.
+4. Verify a fresh clone on a machine with access to this repository alone. Run [verification](CONTRIBUTING.md#verification), inspect the package and open the Rustdoc artifact at `inlay/index.html`. Use a full clone for version comparisons.
 5. Obtain explicit owner authorization for visibility. Verify branch rules, reporting routes, links and external read access after the change. Review any future public release automation independently.
 
 ## Cut a verified version

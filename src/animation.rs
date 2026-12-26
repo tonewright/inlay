@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Checked animation references. Hosts select tracks and evaluate interpolation.
+//! Check animation references and sample times. The caller evaluates interpolation.
 
 use crate::{Parsed, ReadError, invalid, scene::{array,index}};
 

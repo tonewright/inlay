@@ -1,19 +1,21 @@
 # Assemble and reuse a segmented GLB
 
-**Status — built · 2026-12-25.** Inlay 0.9 adds an immutable output type, checked mesh assembly and streaming edits across BIN pieces. All 0.8 entry points remain available.
+**Inlay 0.9 · 2026-12-26.** Combine meshes and write the same model repeatedly without joining the binary segments or serializing the JSON on every write.
 
 ## Build one mesh and write it twice
 
-1. Build attributes and indices in a local `Bin`. Each accessor ID belongs to that builder.
+1. Build attributes and any indices in a local `Bin`. Each accessor ID belongs to that builder.
 2. Pass the mesh and local builder to `append_mesh` on your output builder. The mesh now refers to the combined table.
 3. Pass your root without storage tables to `finish_glb`. Validate the resulting scene at the level you need.
 4. Call `size` to reserve a vector or `write_to` directly for a buffered sink. Discard partial output on error.
+
+The example uses `serde_json` for the root document. Add `serde_json = "1"` to your dependencies.
 
 ```rust
 use inlay::{Bin, Dimensions};
 use serde_json::json;
 
-fn triangle() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut part = Bin::default();
     let pos = part.floats(Dimensions::Vec3, 3, |p| {
         p[3] = 1.;
@@ -38,7 +40,7 @@ fn triangle() -> Result<(), Box<dyn std::error::Error>> {
 
 See the [executable regression tests](../tests/segmented.rs) for mixed borrowed and owned segments, index padding and failures.
 
-## What changes ownership
+## Borrow, move or copy the model
 
 | Operation | Cost and lifetime |
 | --- | --- |
@@ -60,7 +62,7 @@ Use core, unextended data. The operation rejects extensions on the mesh, primiti
 It also rejects incoming parts copied from extended views, including after ownership conversion or another append.
 The lower-level `copied_view` carries stride and target only. Reference error paths start at the incoming mesh.
 Material IDs, extras, semantic meaning and scene references stay with the caller. Validate the complete model separately.
-The original `append` and `bin::rebase` remain useful for callers managing several meshes in one part.
+Use `append` and `bin::rebase` separately when a part contains several meshes.
 
 ## Edit or compare
 

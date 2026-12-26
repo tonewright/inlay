@@ -1,6 +1,6 @@
 # Code of conduct
 
-**Status — built · 2026-12-24.** This applies to project discussions, reviews, issues and events.
+**Project policy · 2026-12-26.** This code applies to discussions, reviews, issues and events.
 
 Treat contributors with respect. Ask for clarification, share reproducible evidence, credit others
 and address criticism of your work in good faith. Welcome people regardless of background,

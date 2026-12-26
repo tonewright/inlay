@@ -1,26 +1,60 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Read and write glTF 2.0 binary files in memory. Edit positions by mesh index.
-//! Callers own file access, scene naming and game-specific attribute semantics.
+//! Read, edit and build binary glTF 2.0 files (GLB).
 //!
-//! Use [Metadata] to inspect names, [GeometryReader] to extract mesh data,
-//! [Parsed::validated] to check geometry and [Parsed::of]
-//! for container checks alone. [Parsed::validate] checks a mutable model again after edits.
-//! Use [Limits] with [Parsed::of_with_limits] to bound JSON, decoded arrays and validation work.
-//! Build typed streams with [Bin], [Dimensions] and [Component]. With the default feature enabled,
-//! `Editable` offers JSON-only edits with a borrowed BIN. [glb::Frame] assembles encoded chunks.
-//! Use [Parsed::write_positions] to send a checked edit to a buffered writer.
+//! Inlay accepts a JSON chunk and at most one embedded binary buffer (BIN).
+//! It reads byte slices and streams output to [std::io::Write]. External buffers,
+//! compressed geometry and standalone `.gltf` documents are outside its scope.
+//!
+//! # Choose a reader
+//!
+//! - [Metadata::read] reads names and node references without consuming the BIN header.
+//! - [GeometryReader] indexes mesh data and borrows the BIN. Use it for read-only extraction.
+//! - [Parsed::of] retains the JSON document and original bytes for editing.
+//!   [Parsed::validated] also checks core geometry. Use [Parsed::validate_references]
+//!   for additional checks on scene resources and animation channels.
+//! - The default `editable` feature provides `Editable` for JSON edits that keep the BIN intact.
+//!
+//! For untrusted input, cap file size and pass [Limits] to [Parsed::of_with_limits] before
+//! calling [Parsed::validate]. The limits apply to individual operations and decoded arrays.
+//!
+//! # Build and edit a triangle
 //!
 //! ```
-//! use inlay::{Parsed, ReadError};
-//! fn lift(bytes: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
-//!     let model = Parsed::validated(bytes)?;
-//!     let mut points = model.positions(mesh)?;
-//!     for p in &mut points { p[1] += 0.1; }
-//!     model.positions_to_bytes(mesh, &points)
-//! }
+//! use inlay::{Bin, Dimensions, Parsed};
+//! use serde_json::json;
+//!
+//! let mut bin = Bin::default();
+//! let pos = bin.floats(Dimensions::Vec3, 3, |xyz| {
+//!     xyz.copy_from_slice(&[0., 0., 0., 1., 0., 0., 0., 1., 0.]);
+//! })?;
+//! bin.bound(pos, &[0., 0., 0.], &[1., 1., 0.])?;
+//! let glb = bin.finish_glb(json!({
+//!     "asset": {"version": "2.0"},
+//!     "meshes": [{"primitives": [{"attributes": {"POSITION": pos}}]}]
+//! }))?;
+//!
+//! let model = glb.parsed();
+//! model.validate()?;
+//! let mut points = model.positions(0)?;
+//! points[2][1] = 2.0;
+//! let bytes = model.positions_to_bytes(0, &points)?;
+//! let edited = Parsed::validated(&bytes)?;
+//! assert_eq!(edited.positions(0)?, points);
+//! glb.parsed().check_position_changes(&edited, 0)?;
+//! # Ok::<(), inlay::ReadError>(())
 //! ```
+//!
+//! [Parsed::positions] returns mesh-local coordinates in primitive order. Changing a mesh
+//! affects every node that uses it. [Parsed::check_position_edit] checks for shared storage
+//! before you compute replacements. Position writers also check the edit before writing.
+//!
+//! # Choose an output
+//!
+//! - [Parsed::write_positions] streams a checked edit without allocating a complete output file.
+//! - [Bin::finish_glb] builds an immutable [Glb] that caches JSON across writes.
+//! - [glb::Frame] borrows encoded chunks. [glb::wrap_bin] reuses an owned BIN vector.
 
 #[cfg(target_endian = "big")]
 compile_error!("Inlay's typed binary views require a little-endian target");
@@ -79,9 +113,9 @@ pub use parsed::{Parsed, chunks, json_chunk};
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum ReadError {
-    /// Not a glTF binary, or one that contradicts itself.
+    /// Malformed container, inconsistent data or invalid operation arguments.
     Malformed(String),
-    /// Valid glTF this reader does not take: for example, compression or external buffers.
+    /// An unsupported feature or layout, such as an external buffer.
     Unsupported(String),
     /// A structural or semantic error located by a JSON pointer.
     Invalid {

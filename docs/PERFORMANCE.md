@@ -1,8 +1,8 @@
 # Measuring GLB operations
 
-**Status — record · 2026-12-25.** This guide describes allocation behavior and comparable measurements. Run the synthetic benchmarks locally to assess your workload.
+**Inlay 0.9 · 2026-12-26.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
 
-## Choose an output path
+## Memory costs by operation
 
 | API | Main memory cost |
 | --- | --- |
@@ -32,9 +32,9 @@
 1. Run `cargo bench --locked --bench geometry` on an idle machine with the pinned toolchain.
 2. Compare median microseconds across 11 batches of at least 8 ms. The [harness](../benches/geometry.rs) checks output equality before timing. It uses 300 and 60,000 vertices with ten sparse targets and 12-byte or 32-byte records.
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
-4. Record machine load, revision, toolchain and input sizes for comparisons. Host profiling should also compare peak working set and hashes for the complete operation.
+4. Record machine load, revision, toolchain and input sizes for comparisons. For a complete application, also measure peak working set and compare output bytes.
 
-## Differential measurements in 0.7
+## Compare with gltf-rs
 
 See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.
 
@@ -74,24 +74,6 @@ from process working set. The large edit cases require a lower peak for direct t
 than one output file of heap for streaming. CI saves the two reports, CPU and compiler information in
 `geometry-metrics` for each run. Shared runner timings are observations, with no speed threshold.
 
-## Windows consumer observations from 0.2
-
-An isolated release comparison against `320d2bd` used two local inputs of 22.36 and 30.15 MB.
-In each of 15 batches the order rotated and alternated. Timings are medians in milliseconds.
-Only the measurements are recorded here. Host inputs stay outside the repository.
-
-| Operation | 22.36 MB before | After | 30.15 MB before | After |
-| --- | ---: | ---: | ---: | ---: |
-| Resolve every sparse accessor and collect its stored changes | 15.22 | 4.28 | 19.59 | 6.00 |
-| Parse and edit packed positions into a new GLB | 15.23 | 9.00 | 19.18 | 11.49 |
-
-The sparse reader previously looked up the JSON count for every index. Resolving it once made the check linear
-in raw index work. Results matched for every stored change. The direct edit avoided a second full BIN allocation.
-Seven paired Cadenza replay runs with the same expected output had median peak working sets of 94.93 and 66.29 MiB.
-
-These results apply to the measured operations. Sparse expansion and full validation have different costs.
-Typed metadata omits most fields, while the editable path retains the entire tree. Measure the layouts and edit patterns you actually ship.
-
 ## Segmented output in 0.9
 
 The [finished model guide](FINISHED.md) covers allocation and ownership. The allocation benchmark measures packed and
@@ -99,7 +81,6 @@ strided segmented writes separately from output-vector allocation. It also check
 write calls against a sink. The integration test compares peak scratch at 300 and 60,000 packed vertices with the
 same metadata layout. A larger JSON document, additional primitives or a growing sink can cost more.
 
-The five-run 0.9 measurements in the README use candidate `95c63c7`, before review tightened mesh-append diagnostics and optimized triangle checks.
 On a separate 600,000-vertex, 19.2 MB skin fixture with two pieces, changing one position and writing to
 a sink took 12,337 bytes of peak live Rust heap in 0.9 and 19,211,841 in 0.8. Comparing two prebuilt
 segmented readers of the same model took 192 bytes and 38,400,232 bytes respectively. Inputs and
@@ -110,7 +91,7 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7 and 0.8. No registry benchmark library or consumer checkout is needed.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7 and 0.8.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Typed geometry access without any scene naming or fitting policy.
+//! Read mesh attributes, triangle indices and skin influences.
 
 use crate::{Accessor, Parsed, ReadError, DEFAULT_DECODE_BYTES, budget, invalid};
 use crate::accessor::number;

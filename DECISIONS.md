@@ -1,18 +1,24 @@
-# Inlay decisions
+# Documentation index
 
-**Status — built · 2026-12-24.** Read the relevant contract before changing shared behavior.
+**Inlay 0.9 · 2026-12-26.** Start with the [README](README.md) for installation and a position edit. Run `cargo doc --locked --no-deps --open` for the API reference.
 
-- [Boundaries](docs/BOUNDARIES.md) assigns format, authoring and runtime responsibilities and outlines consumer adoption.
-- [Skin edits](docs/SKIN.md) covers palette extension, joint storage widths, triangle inspection and header-only reads.
-- [Format](docs/FORMAT.md) defines supported inputs, vertex identity, alias rejection and byte preservation.
-- [Finished models](docs/FINISHED.md) covers transactional append, cached output and segmented position edits.
-- [Streams](docs/STREAMS.md) covers reusable geometry validation, bounded morph and attribute reads, animation tracks and builder finalization.
-- [Validation](docs/VALIDATION.md) describes reference checks, row edits, animation support, the reader levels, editing workflow and resource limits and builder migration.
-- [Benchmark record](docs/BENCHMARKS.md) records versioned comparisons with gltf-rs, a mesh name comparison with ugltf, streaming costs and peak heap.
-- [Performance](docs/PERFORMANCE.md) explains allocations, benchmark methodology and measured results.
-- [Dependencies](docs/DEPENDENCIES.md) records dependency choices and verification.
-- [Provenance](docs/PROVENANCE.md) identifies source revisions, adapted files and licenses.
-- [Round trip](docs/ROUNDTRIP.md) records synthetic comparisons with both consumers.
-- [Changelog](CHANGELOG.md) covers consumer-visible changes in each version.
-- [Releasing](RELEASING.md) defines private Git releases, compatibility and minimum toolchain policy.
-- [Roadmap](ROADMAP.md) tracks adoption and remaining work.
+## Using Inlay
+
+| Question | Reference |
+| --- | --- |
+| Which layouts can I read and which bytes can change? | [Format and fidelity](docs/FORMAT.md) |
+| What does my application need to check? | [Library scope](docs/BOUNDARIES.md) |
+| How do I choose a reader, validate a model and set limits? | [Validation](docs/VALIDATION.md) |
+| How do I inspect triangles and edit joint weights? | [Skinning](docs/SKIN.md) |
+| How do I read geometry in blocks or load selected tracks? | [Streaming](docs/STREAMS.md) |
+| How do I combine meshes and reuse a finished model? | [Assembly](docs/FINISHED.md) |
+| How do I verify output with another reader? | [Round trips](docs/ROUNDTRIP.md) |
+| Where does Inlay allocate? | [Memory and measurement](docs/PERFORMANCE.md) |
+| How do versions compare? | [Benchmark results](docs/BENCHMARKS.md) |
+
+## Maintaining Inlay
+
+- [Contribution and verification](CONTRIBUTING.md)
+- [Dependency choices](docs/DEPENDENCIES.md) and [source credits](docs/PROVENANCE.md)
+- [Compatibility and releases](RELEASING.md)
+- [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md)

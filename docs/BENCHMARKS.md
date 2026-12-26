@@ -1,25 +1,39 @@
-# GLB benchmark record
+# GLB benchmark results
 
-**Status — record · 2026-12-25.** Windows release comparisons against gltf-rs 1.4.1 on a shared machine. Use [the measurement guide](PERFORMANCE.md) to reproduce them. These are sample medians, with no ranking guarantee.
+**Measurement record · 2026-12-26.** Timings are specific to each fixture, build and machine. Use the [measurement guide](PERFORMANCE.md) to repeat the current comparisons.
 
-## 0.8 consumer and heap measurements
+## Version 0.9
+
+See the [gltf-rs comparison](../README.md#benchmarks-against-gltf-rs) for the default build.
+The following comparison used revisions `22f3425` and `b55320047` without default features,
+Rust 1.95 and one logical CPU on a Windows i9-13900KF. Each 60,000-vertex model used two
+borrowed BIN pieces split at the second buffer view. The first held the position records.
+
+| Operation | 0.8 median (µs) | 0.9 median (µs) | Median time saved |
+| --- | ---: | ---: | ---: |
+| Compare packed positions | 452.36 | 29.01 | 93.6% |
+| Compare interleaved positions | 1,304.05 | 215.16 | 84.2% |
+| Write packed positions to a vector | 1,048.88 | 645.35 | 38.5% |
+| Write interleaved positions to a vector | 1,737.40 | 1,051.32 | 41.0% |
+
+Both writers produced identical files. Both comparison operations accepted the same edit
+and checked bytes outside the selected XYZ fields. Time saved is the median of five paired
+percentage changes, calculated before combining runs. Packed parsing took 1.5% longer.
+[Run the historical comparison](PERFORMANCE.md#compare-versions) to test another machine.
+
+## Version 0.8
 
 The 0.8 comparison used five paired runs. Visiting 4,616 nonzero deltas on a resolved sparse accessor used zero heap allocations.
-The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun the consumer baselines.
+The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun the older versions.
 
-## 0.7 consumer and heap measurements
+## Version 0.7
 
 On the 60,000-vertex skin fixture the direct writer lowered measured peak live
 heap from 3,851,957 to 1,932,061 bytes. Visiting the skin stream used 62 bytes of peak heap versus
 1,440,062 for collection. These numbers exclude input data and application-owned results.
 Compact IDs saved 9,232 bytes for a single new 4,616-row target in a 60,000-vertex mesh.
 
-Full Overtone mirror conversion with default features disabled took 21.45, 30.27 and 33.81 ms on
-22.36, 30.15 and 30.37 MB models. The previous loop took 129.43, 183.77 and 190.69 ms.
-Each model used 24 alternating pairs after warmup. Parsing, allocation, transforms and framing were
-timed together. I/O and byte comparisons were excluded. Each result matched the original implementation.
-
-## Assembly from an owned BIN
+### Assembly from an owned BIN
 
 Inlay 0.7 `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
 final file length before filling the vector. Inlay moves the BIN inside that allocation. gltf-rs 1.4.1
@@ -45,7 +59,6 @@ The 11.7 kB reused case still favored gltf-rs by 10 ns.
 ## Version 0.6
 
 The paired Windows harness on an i9-13900KF with Rust 1.95 compared Inlay and gltf-rs 1.4.1.
-[The README](../README.md#benchmarks-against-gltf-rs) shows the 60,000-vertex strided case.
 For a separate 1,920,724-byte skinned input the same release harness measured the following.
 Peak heap includes all live allocations inside the operation. Inputs and the caller's edit rows are excluded.
 
@@ -61,7 +74,7 @@ Peak heap includes all live allocations inside the operation. Inputs and the cal
 Both 0.5 and 0.6 used 99,587 peak bytes for the 128-primitive geometry index plus positions and
 96,368 for the large strided stream. A no-op weight edit compares existing storage and retains the
 borrowed BIN. A changed edit copies borrowed bytes once. These numbers include neither I/O nor
-host name resolution. Expect run-to-run variance on a shared machine, especially for fresh allocations.
+mesh name resolution. Expect run-to-run variance on a shared machine, especially for fresh allocations.
 
 A separate release executable linked both 0.5 (`9e852fa`) and 0.6. For each of three runs it alternated
 versions over 31 batches of at least 6 ms per operation on identical 60,000-vertex fixtures.
@@ -93,7 +106,7 @@ collect positions. The large strided fixture kept the same peak heap for streami
 ## Version 0.4
 
 The Windows run used an Intel Core i9-13900KF and Rust 1.95.0. Each cell gives median Inlay / gltf-rs
-microseconds. The [paired harness](../benches/geometry.rs) alternates libraries over 15 batches and checks
+microseconds. The paired harness alternated libraries over 15 batches and checked
 results. All files are in memory. Edit timing ends after changing a mesh name. Assembly takes already encoded
 chunks. These operations have different costs and cannot predict a complete export time.
 
@@ -129,21 +142,9 @@ parsing and checking the edit. The corresponding vector outputs matched byte for
 Trimming unchanged ends avoids revisiting most records for a localized edit. Batching interleaved
 records limits calls for a full replacement. Peak heap for the full streamed edit was 96,368 bytes
 excluding prepared input and replacement points. Direct vector output was 2.24× and 1.64× faster
-respectively. Packed edits on the two larger inputs below changed by about 4% or less.
+respectively.
 
-### Larger models and a second reader
-
-A separate release probe used 15 alternating batches of at least 8 ms on two private, packed inputs.
-The same Rust toolchain compiled both implementations. Each cell gives Inlay / gltf-rs microseconds.
-
-| Operation | 22.36 MB | 30.15 MB |
-| --- | ---: | ---: |
-| Parse editable JSON | 113.21 / 383.09 | 164.63 / 557.59 |
-| Parse and rename | 114.80 / 363.65 | 164.19 / 529.59 |
-| Open and read positions | 226.31 / 562.46 | 342.85 / 728.09 |
-| Expand a sparse morph | 27.28 / 226.44 | 27.25 / 224.80 |
-| Assemble fresh | 4,153 / 4,135 | 5,191 / 5,107 |
-| Assemble reused | 1,564 / 1,503 | 2,332 / 2,296 |
+### Reading mesh names
 
 The read-only name probe rotated three libraries over 15 batches of at least 8 ms. It verified identical
 owned lists of optional mesh names. Inlay projects metadata, gltf-rs builds a typed JSON root, and ugltf
@@ -156,14 +157,12 @@ the cost of getting names, including the copy required for in-place parsing. The
 | 300 packed | 2.59 | 8.02 | 13.29 |
 | 60,000 packed | 2.70 | 8.27 | 13.49 |
 | 60,000 strided | 2.76 | 8.25 | 13.68 |
-| 22.36 MB | 139.97 | 366.50 | 653.54 |
-| 30.15 MB | 209.24 | 541.47 | 984.38 |
 
 ## Version 0.3
 
 ### Synthetic geometry
 
-The [harness](../benches/geometry.rs) used the pinned Rust 1.95 toolchain. Each cell gives Inlay and gltf-rs microseconds per operation. Lower is faster. The two large inputs use the same positions and differ in stride.
+The 0.3 harness used Rust 1.95. Each cell gives Inlay and gltf-rs microseconds per operation. Lower is faster. The two large inputs use the same positions and differ in stride.
 
 | Operation | 300 packed | 60,000 packed | 60,000 strided |
 | --- | ---: | ---: | ---: |
@@ -174,26 +173,9 @@ The [harness](../benches/geometry.rs) used the pinned Rust 1.95 toolchain. Each 
 | Assemble pre-encoded GLB | 0.38 / 0.38 | 378.52 / 377.32 | 699.70 / 725.21 |
 
 Opening and collecting 128 separate triangle primitives took 145.71 / 182.85 µs. All timed pairs passed the
-output comparison. Assembly was close enough that a repeat can change the order. The original component loop
-lost the strided read comparison. Copying each matching-width float record directly brought it ahead on this run.
+output comparison. Assembly was close enough that a repeat can change the order. The strided reader copied matching-width float records directly.
 
 The [separate allocation harness](../benches/allocations.rs) measured one 720,000-byte allocation for returned
 positions at 60,000 vertices. For the packed model, peak live heap during the edit was about 3.22 MB for owned
 output, 1.64 MB for direct output and 0.06 MB with a sink. The model and the replacement points were prepared
 before measurement.
-
-### Consumer cross-check
-
-A separate optimized Windows probe used a common nightly-2026-10-05 toolchain for both libraries alongside
-the host, with 15 rotating batches and no file I/O in the measured region. Only the timings are recorded.
-The two inputs have 40,394 selected vertices and 20,562 stored changes in the selected sparse target.
-
-| Operation | 22.36 MB Inlay / gltf-rs (ms) | 30.15 MB Inlay / gltf-rs (ms) |
-| --- | ---: | ---: |
-| Open and return local positions | 0.484 / 1.259 | 0.755 / 1.637 |
-| Expand the selected sparse target | 0.060 / 0.345 | 0.060 / 0.335 |
-
-`GeometryReader` builds a read-only index. The gltf-rs comparison decodes a typed document without schema
-validation, borrowing the same BIN and returning the same positions. Materializing editable JSON, preserving
-unknown fields, and checking every stored float are additional work. These results do not imply a lead for
-those operations or for native export.
