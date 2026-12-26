@@ -17,6 +17,8 @@ from the repository root with a descriptive branch name. A clean checkout must b
 
 Run the focused test as you work. For example, `cargo test --locked rejects_aliases` exercises shared storage checks.
 Before handing off a change, run the applicable checks from the root.
+For sample downloads or release notes, run `python -m unittest discover -s tools -p "test_*.py"`.
+These tests run offline. Preview the current version with `python tools/release.py`.
 
 Set `RUSTDOCFLAGS` with `export RUSTDOCFLAGS="-D warnings"` in Bash or `$env:RUSTDOCFLAGS = "-D warnings"`
 in PowerShell. Use these commands on Linux, Windows and macOS.

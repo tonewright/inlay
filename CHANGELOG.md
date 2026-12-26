@@ -4,12 +4,14 @@
 
 ## 0.9.0
 
+Inlay 0.9 adds reusable GLB output and checked mesh assembly. Existing 0.8 calls work
+with both feature configurations. See the [assembly guide](docs/FINISHED.md) for examples.
+
 - Check triangle indices in batches and preserve the first failing corner in errors.
 - Stream position edits directly across segmented BIN data. Compare unchanged ranges without flattening either model or cloning whole JSON trees.
 - Reject reversed byte ranges consistently on segmented and contiguous input.
 - Finish an immutable [Glb](docs/FINISHED.md) with lazy JSON serialization, borrowed inspection and ownership transfer.
 - Append mesh-local accessors and rebase references in one checked operation. Failed appends preserve the destination and mesh.
-- Retain 0.8 entry points and both feature configurations.
 
 ## 0.8.0
 

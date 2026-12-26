@@ -1,17 +1,24 @@
-# Reporting a security issue
+# Report a security issue
 
-**Security policy · 2026-12-26.** This policy covers the latest Git release and `main`.
+**Current policy · 2026-12-26.** This policy covers the latest Git release and `main`.
 
-Use the repository’s **Report a vulnerability** option when available. While the repository is private,
-send a private report to a Tonewright repository administrator through your existing team contact.
-If the report involves that administrator, contact a different organization owner. Keep sensitive
-details out of the issue tracker, pull requests, CI logs and benchmark submissions.
+## Report privately
 
-Include the affected revision, platform, feature flags, observed effect and a minimal synthetic
-reproduction if available. Remove private models, credentials, personal paths and customer data.
-Maintainers confirm the affected scope, coordinate a fix and regression test, and notify affected
-consumers privately before sharing a public description. No response deadline is guaranteed.
+1. Open [Security](https://github.com/tonewright/inlay/security) and choose **Report a vulnerability** if available.
+2. Follow [GitHub’s private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). Include the revision, platform, feature flags, impact and a minimal synthetic example.
+3. Remove credentials, private models, personal paths and customer data before sending the report.
 
-For files supplied by other people, cap input sizes, use [reader limits](docs/VALIDATION.md#handling-large-inputs)
-and isolate workloads where appropriate. Geometry validation covers only the documented subset.
-Discard partial writes after errors and verify the destination before replacing a source file.
+If the button is missing, use an existing private maintainer contact. You can also
+[request a private contact](https://github.com/tonewright/inlay/issues/new?template=contact.md).
+The request and your username are visible to everyone who can read the repository.
+Leave the template unchanged. Wait for a maintainer to offer a private channel before sharing details.
+
+Keep sensitive information out of public issues, pull requests, CI logs and benchmark submissions.
+Maintainers assess the impact, coordinate a fix and regression test, and notify affected users
+privately before public disclosure. There is no guaranteed response time.
+
+## Handle untrusted files
+
+Cap input sizes, set [reader limits](docs/VALIDATION.md#handling-large-inputs) and isolate workloads
+where appropriate. Geometry validation covers only the documented subset. Discard partial writes
+after errors and verify the destination before replacing a source file.

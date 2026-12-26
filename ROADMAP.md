@@ -10,5 +10,5 @@
 
 ## Distribution
 
-- Complete the [visibility review](RELEASING.md#before-a-visibility-change), including history, source credits and confidential reporting.
-- Verify a clean checkout and its generated documentation before changing repository visibility. Registry publication remains disabled.
+- Obtain clearance for historical material and source credits in the [visibility review](RELEASING.md#before-a-visibility-change).
+- At [launch](RELEASING.md#at-public-launch), enable private reporting and verify the external contribution workflow. Registry publication remains disabled.
