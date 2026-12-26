@@ -1,17 +1,16 @@
 # Contributing to Inlay
 
-**Status — built · 2026-12-24.** Use this guide for changes to the Rust library and synthetic regression tests.
+**Contributor guide · 2026-12-26.** Run the core checks with Rust and Python. Extended checks require additional tools.
 
 Follow the [code of conduct](CODE_OF_CONDUCT.md). Report sensitive issues through [security reporting](SECURITY.md).
 See the [release policy](RELEASING.md) for the minimum Rust version and compatibility checks.
 
 ## Start here
 
-Read [the repository rules](CLAUDE.md) and [ownership boundaries](docs/BOUNDARIES.md).
-Search [the index](DECISIONS.md) for the area you are changing. A standard Rust installation with rustup selects the
-pinned toolchain. Consumer checkouts are optional.
+Check [the library scope](docs/BOUNDARIES.md) and [find the relevant guide](DECISIONS.md).
+Use rustup to select the pinned toolchain. Read the [repository rules](CLAUDE.md) before editing.
 
-Keep one change on a branch. If you need isolation, run `git worktree add -b codex/topic ../inlay-topic HEAD`
+Keep one change on a branch. If you need isolation, run `git worktree add -b docs/topic ../inlay-topic HEAD`
 from the repository root with a descriptive branch name. A clean checkout must build and run the synthetic tests alone.
 
 ## Verification
@@ -34,14 +33,12 @@ git diff --check
 ```
 
 `cargo test` includes the public examples. Open `target/doc/inlay/index.html` to review the generated API. The Linux **Check Inlay** job also archives the default API as `inlay-rustdoc`.
-Use `cargo package --locked --allow-dirty --list` for a preliminary file check before committing. Compare the file list
+Use `cargo package --locked --allow-dirty --list` for a preliminary file check before committing. Run `python tools/package.py` from a clean checkout after committing. Compare the file list
 with the [package boundary](docs/BOUNDARIES.md#what-ships).
 
 Review the [dependency audit](docs/DEPENDENCIES.md) before adding a crate or changing its features.
 Install `cargo-deny` separately for dependency changes. Run `cargo deny --locked check licenses advisories sources bans`.
 The [workflow](.github/workflows/check.yml) also runs this check on a schedule. Keep the Cargo lockfile under version control.
-For a consumer-facing change, repeat the [interoperability checks](docs/ROUNDTRIP.md) when the host is available.
-Record revisions, differences in serialized output and any unverified behavior.
 
 ## Extended verification
 
@@ -58,9 +55,8 @@ to check modified executable lines in `src`. CI compares a push to its prior tip
 lines require 80% changed-line coverage. Review the uncovered list in `target/coverage/changed.json`.
 To compare the same generated cases with gltf-rs, run `cargo test --locked --release --manifest-path tools/comparison/Cargo.toml --test generated`.
 
-The [independent input procedure](docs/ROUNDTRIP.md#independent-inputs-in-05) includes two optional
-tests. Ordinary `cargo test` excludes this workspace to avoid requiring network access or Blender. CI runs
-both explicitly. Dependabot proposes Cargo, validator and workflow updates for manual review.
+Use the [round-trip guide](docs/ROUNDTRIP.md) to compare output with gltf-rs and Blender.
+CI runs both checks separately from `cargo test`. Record any output differences. Dependabot proposes Cargo, validator and workflow updates for manual review.
 Update the root, fuzz and comparison lockfiles together when shared dependencies change.
 
 ## Coverage-guided testing on Linux

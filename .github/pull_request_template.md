@@ -12,7 +12,7 @@ Describe the effect for a library user and link the relevant decision.
 ## Compatibility and review
 
 Describe compatibility, migration, performance evidence and independent review as applicable.
-List any unverified consumer behavior and how to check it.
+List any checks you skipped and how to run them.
 
 ## License
 

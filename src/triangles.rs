@@ -1,27 +1,28 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A mesh's primitives as every reader joins them into one object: each of triangles, its vertices numbered on from
-//! the primitive before, every attribute and morph target it names spanning its vertices, its corners whole triangles
-//! of unsigned integers.
+//! Inspect triangle primitives, attributes and position morphs in document order.
+//!
+//! Each primitive has its own vertex indices. Add [Primitive::base] to a local
+//! index to address the concatenated mesh positions.
 
 use serde_json::Value;
 
 use crate::{Accessor, Chunk, ReadError, Limits, Parsed, accessor::number};
 
-/// One primitive of a mesh, its accessors checked against its vertices.
+/// A triangle primitive with resolved positions, indices and position morphs.
 pub struct Primitive<'a> {
-    /// Where its vertices start among the mesh's, the primitives before it laid end to end.
+    /// First vertex in the concatenated mesh positions.
     pub base: usize,
-    /// How many vertices it holds: its `POSITION`'s count.
+    /// Vertex count from the `POSITION` accessor.
     pub count: usize,
-    /// POSITION accessor in file space.
+    /// Mesh-local `POSITION` values.
     pub position: Accessor<'a>,
-    /// Its corners' vertices; none where every vertex is a corner in order.
+    /// Primitive-local indices. Unindexed primitives use vertex order.
     pub indices: Option<Accessor<'a>>,
-    /// How many corners it holds, whole triangles.
+    /// Number of triangle corners, always a multiple of three.
     pub corners: usize,
-    /// The material it names, by its index in the file.
+    /// Index into the document’s materials array, if present.
     pub material: Option<usize>,
     /// Each morph target that moves `POSITION`.
     pub targets: Vec<Target<'a>>,
@@ -32,8 +33,7 @@ pub struct Primitive<'a> {
     limits: Limits,
 }
 
-/// A morph target of a primitive: its place among the primitive's targets, the name its accessor has, and where it moves
-/// each vertex to from its `POSITION`.
+/// Position deltas for one morph target.
 pub struct Target<'a> {
     /// Index in the original target array.
     pub place: usize,
@@ -95,7 +95,7 @@ impl<'a> Primitive<'a> {
         Ok(Primitive { base, count, position, indices, corners, material, targets, source: primitive, attributes, document, bin, limits })
     }
 
-    /// The attribute `name`, where the primitive has it; one that does not span its vertices is malformed.
+    /// Resolve an optional attribute. Its count must match the vertex count.
     pub fn attribute(&self, name: &str) -> Result<Option<Accessor<'a>>, ReadError> {
         let Some(at) = self.attributes.get(name).and_then(Value::as_u64) else { return Ok(None) };
         let found = Accessor::of(self.document, self.bin, at as usize)?.limited(self.limits);
@@ -105,7 +105,8 @@ impl<'a> Primitive<'a> {
         }
     }
 
-    /// The numbered attributes `<prefix>0`, `<prefix>1`, and on while the next is there, `most` at most.
+    /// Read up to `most` numbered sets, starting at zero. Stop at the first missing set.
+    /// For example, `sets("TEXCOORD_", 2)` reads up to two texture coordinate sets.
     pub fn sets(&self, prefix: &str, most: usize) -> Result<Vec<Accessor<'a>>, ReadError> {
         let mut out = Vec::new();
         use std::fmt::Write;
@@ -120,8 +121,7 @@ impl<'a> Primitive<'a> {
         Ok(out)
     }
 
-    /// The names of the attributes glTF has no word for, those starting `_`, with each one's accessor in
-    /// the file.
+    /// Iterate over custom attribute names beginning with `_` and their accessor indices.
     pub fn custom(&self) -> impl Iterator<Item = (&'a str, usize)> + 'a {
         self.attributes.as_object().into_iter().flatten().filter(|(name, _)| name.starts_with('_')).filter_map(|(name, at)| Some((name.as_str(), at.as_u64()? as usize)))
     }

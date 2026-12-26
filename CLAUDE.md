@@ -1,6 +1,6 @@
 # Working in Inlay
 
-**Status — built · 2026-12-24.** This is the shared guide for people and agents working in this repository.
+**Repository guide · 2026-12-26.** These guidelines apply to contributors and agents working in this repository.
 
 ## Start with the subject
 
@@ -9,14 +9,14 @@
 3. Check [project boundaries](docs/BOUNDARIES.md) and find the existing implementation and tests. Search the relevant records before investigating a known failure.
 4. Work on one feature or defect at a time. For concurrent work, use separate Git worktrees and keep build products inside each checkout. Never clear another job's files.
 
-These rules adapt Cadenza's guide to a standalone Cargo workspace. When touching a host repository, follow its own agent guide, review process and worktree manager there. Inlay has no dependency on a host checkout or its automation.
+Build and test Inlay from this checkout alone. Follow each repository’s own guidelines when working across projects.
 
 ## Design and ownership
 
 - Fix the root cause in its owning module. Label a mitigation and record what remains open. Compare alternatives by the same criteria. Keep defaults and diagnostics understandable to authors.
 - Keep the library independent of every consumer. Operate on bytes and caller-selected indices. Preserve unrelated attributes and document rejection behavior for unsupported layouts.
 - One subject has one implementation. Find it before adding another. Replace superseded paths together with their callers. A second language calls the owner or consumes its output. Share a tested fixture where representations must agree.
-- Keep authoring rules, game semantics, scene names and coordinate conversion in consumers. Require a second example before generalizing a host convention.
+- Keep authoring rules, custom attribute conventions, scene names and coordinate conversion in consumers. Require a second example before generalizing a host convention.
 - Measure allocations, binary size, vertex order and byte preservation. Explain tolerances and tradeoffs.
 - Use synthetic inputs in this repository. Exercise real assets only in authorized consumer tests.
 

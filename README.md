@@ -1,76 +1,26 @@
 # Inlay
 
-**Status — built · 2026-12-25.** Inlay is a Rust library for reading, building and editing glTF 2.0 binary files (GLB). The pre-1.0 API is distributed through Git.
+Read, build and edit binary glTF 2.0 files (GLB) in Rust. Change vertex positions or skin weights
+without reordering vertices or overwriting unrelated attributes. Read from a byte slice and write
+to a vector or any `std::io::Write` destination.
 
-Inlay edits positions, joint palettes and skin weights while preserving vertex order and unrelated attributes.
-It accepts byte slices and can write directly to a buffered sink. The caller chooses the mesh and owns file access.
+Inlay supports GLB with JSON and at most one embedded binary buffer (BIN). For standalone
+`.gltf` files, external resources or image loading, see [gltf-rs](https://docs.rs/gltf/1.4.1/gltf/).
 
-## Start here
+## Install
 
-Run `cargo run --locked --example workflows` with Rust 1.95.0. The [example](examples/workflows.rs) builds a
-skinned triangle and checks six operations in memory. It reads positions and indices, reads custom IDs,
-edits positions, appends a morph, renames a mesh and streams an edit with explicit limits.
-Use `cargo run --locked --example triangle -- target/triangle` to inspect three actual GLBs.
+Inlay 0.9 requires Rust 1.95 and a little-endian target. If you have access to the private
+repository, add this Git dependency to `Cargo.toml`. This project distributes Inlay through Git only.
 
-| Choose Inlay for | Choose [gltf-rs](https://docs.rs/gltf/1.4.1/gltf/) for |
-| --- | --- |
-| A GLB with one embedded buffer | A general glTF loader, including JSON files and external resources |
-| Checked edits to dense XYZ with byte preservation outside the edit | A typed scene graph, materials, cameras and texture traversal |
-| Reading custom vertex IDs, extracting sparse changes and appending position morphs | Importing images and resolving buffers from disk |
-| Writing to a caller-owned sink and controlling decode limits | Integrating a general-purpose asset loading pipeline |
+```toml
+[dependencies]
+inlay = { git = "https://github.com/tonewright/inlay", rev = "4090d391d7e837b82ec41ef9da502a5b1b15fbbe" }
+```
 
-Inlay 0.9 streams edits across segmented buffers, compares unchanged bytes without joining them, and checks
-mesh-local references before appending. The [finished model guide](docs/FINISHED.md) shows how to write
-the same model more than once or lend it to a reader. Existing 0.8 calls remain available.
+Set `default-features = false` to omit `Editable` and its sonic-rs dependency.
+Geometry reads, checked edits and GLB assembly work in either configuration.
 
-The library builds independently. Only the standalone comparison workspace uses gltf-rs.
-For earlier API changes see the [changelog](CHANGELOG.md). For files from other authors, bound input length and use
-`Parsed::of_with_limits` followed by `validate`. A full glTF schema check is separate.
-
-## Benchmarks against gltf-rs
-
-The recorded comparison uses Inlay 0.9 and gltf-rs 1.4.1 on a 2.78 MB GLB with 60,000 vertices, 32-byte records and ten sparse targets.
-Times are medians of five runs of 15 alternating batches on a shared Windows i9-13900KF pinned to one logical CPU with Rust 1.95. Lower is faster.
-
-| Operation | Inlay (µs) | gltf-rs (µs) | gltf-rs time / Inlay time |
-| --- | ---: | ---: | ---: |
-| Parse editable JSON and rename a mesh | 7.11 | 16.73 | 2.35× |
-| Open and read positions | 112.49 | 479.03 | 4.26× |
-| Read positions from an existing index | 96.88 | 431.71 | 4.46× |
-| Read triangle indices | 36.96 | 172.40 | 4.66× |
-| Expand a sparse morph | 35.38 | 410.45 | 11.60× |
-| Assemble a GLB in a new vector | 556.24 | 570.30 | 1.03× |
-| Assemble into a reused vector | 97.78 | 96.62 | 0.99× |
-| Prepare and wrap an owned BIN | 871.20 | 1326.60 | 1.52× |
-
-The rename uses `Editable` and a typed gltf-rs document. It excludes serialization. Geometry reads use
-`GeometryReader`. Borrowed chunk assembly was close overall and gltf-rs won some trials.
-Use `glb::Frame` for slices or a buffered sink. For an owned BIN, reserve the final GLB length
-before filling it. `glb::wrap_bin` then frames the payload in place with zero additional allocations.
-
-A separate 0.4 read-only comparison collected the same mesh names from this fixture in 2.76 µs with
-`Metadata`, 8.25 µs with gltf-rs and 13.68 µs with ugltf 0.0.1-beta. The parsers build different
-representations. See the [benchmark record](docs/BENCHMARKS.md) for other sizes and tradeoffs.
-
-### Editing a segmented BIN
-
-Five paired runs against Inlay 0.8 on the same machine used two borrowed pieces per model. The first
-piece contained the position records. Both versions wrote identical files and accepted the same edit.
-The table reports median times and the median of the five paired changes separately.
-
-| 60,000 vertices | 0.8 (µs) | 0.9 (µs) | Time saved |
-| --- | ---: | ---: | ---: |
-| Compare packed source to edited file | 675.75 | 40.38 | 94.3% |
-| Compare strided source to edited file | 1,955.87 | 392.43 | 79.9% |
-| Edit packed positions into a vector | 1,558.15 | 1,010.00 | 36.5% |
-| Edit strided positions into a vector | 2,615.00 | 1,558.15 | 40.3% |
-
-Use [the history harness](docs/PERFORMANCE.md#compare-versions) to repeat the measurements.
-For streaming and temporary heap limits, see [finished models](docs/FINISHED.md).
-
-## Lift a mesh by ten centimetres
-
-The mesh uses metres in its local frame. Mesh indices start at zero. An edit affects every instance of the selected mesh.
+## Move a mesh along its local Y axis
 
 ```rust
 use inlay::{Parsed, ReadError};
@@ -78,61 +28,61 @@ use inlay::{Parsed, ReadError};
 fn lift(source: &[u8], mesh: usize) -> Result<Vec<u8>, ReadError> {
     let model = Parsed::validated(source)?;
     let mut points = model.positions(mesh)?;
-    for point in &mut points {
-        point[1] += 0.1;
+    for xyz in &mut points {
+        xyz[1] += 0.1;
     }
     model.positions_to_bytes(mesh, &points)
 }
 ```
 
-| Task | API |
-| --- | --- |
-| List names without loading binary data | `Metadata::read`, `Metadata::of` |
-| Extract ordered geometry without building the editable JSON tree | `GeometryReader::of`, `positions`, `attribute`, `triangle_indices`, `morph_positions` |
-| Check core storage and geometry | `Parsed::validated`, `Parsed::validate`, `Parsed::validate_storage` |
-| Read ordered scene facts | `nodes`, `mesh_names`, `instances`, `primitives`, `skin_joints`, `mesh_weights` |
-| Decode mesh data | `attribute_f32`, `triangle_indices`, `influence_set`, `inverse_bind_matrices` |
-| Read or append morphs | `target_names`, `morph_positions`, `Accessor::moved`, `append_position_morph` |
-| Edit arbitrary JSON while borrowing the BIN | `Editable::of`, `document_mut`, `write_to` |
-| Turn an owned BIN vector into a GLB | `glb::wrap_bin` with capacity from `glb::length` |
-| Append a mesh with local accessor IDs | `Bin::append_mesh` |
-| Finish, inspect and stream a builder result | `Bin::finish_glb`, `Glb::parsed`, `Glb::size`, `Glb::write_to` |
-| Assemble pre-encoded JSON and BIN | `glb::Frame::new`, `slices`, `assemble_into`, `to_vec` |
-| Stream to a writer | `Parsed::write_to`, `Parsed::write_positions` |
-| Inspect or assemble a binary model | `Parsed::of`, `Parsed::built`, `Bin`, `glb::write` |
-| Read packed, strided, normalized or sparse data | `Parsed::accessor`, `Parsed::attribute`, `Accessor::floats`, `Accessor::integers` |
-| Read a custom vertex identity stream | `Parsed::vertex_ids` with the caller's semantic name |
-| Verify exclusive storage or compare a proposed edit | `Parsed::check_position_edit`, `Parsed::check_position_changes` |
-| Change dense float32 positions | `Parsed::positions`, `Parsed::with_positions` |
+Mesh indices start at zero. The edit moves every instance of the mesh by 0.1 local units.
+It requires dense float32 positions and rejects shared position storage. If the extrema change,
+Inlay updates the bounds and serializes the JSON again. Other binary fields stay byte for byte
+identical. See [what an edit preserves](docs/FORMAT.md#editing-and-fidelity).
 
-Unmodified files round-trip byte for byte. Edited files preserve unrelated binary data. Updating bounds can reserialize JSON.
-Read the [format contract](docs/FORMAT.md) before relying on file hashes or accepting untrusted input.
+For untrusted files, cap the input size and [set reader limits](docs/VALIDATION.md#handling-large-inputs)
+before validation. A small sparse accessor can describe a large decoded array.
 
-See the [validation and migration guide](docs/VALIDATION.md), [performance notes](docs/PERFORMANCE.md)
-and [runnable triangle example](examples/triangle.rs). Inlay checks core binary geometry. Keep a full schema
-validator for materials, extensions and other glTF features outside that scope.
+## Choose an API
 
-## Measure your workload
+| Task | Start with | Guide |
+| --- | --- | --- |
+| List meshes and nodes without reading the BIN | `Metadata::read` | [Readers](docs/VALIDATION.md#choose-a-reader) |
+| Extract positions, indices or custom attributes | `GeometryReader::of` | [Geometry](docs/VALIDATION.md#read-geometry) |
+| Check a file or edit geometry | `Parsed::validated` | [Validation](docs/VALIDATION.md#validation-scope) |
+| Change JSON while borrowing the BIN | `Editable::of` | [File layout](docs/FORMAT.md) |
+| Inspect triangles or edit joint weights | `Parsed::triangles`, `replace_influences` | [Skinning](docs/SKIN.md) |
+| Read custom vertex IDs | `Parsed::vertex_ids` | [Vertex identity](docs/FORMAT.md#vertex-identity) |
+| Add a position morph | `append_position_morph` | [Morph targets](docs/VALIDATION.md#add-a-position-morph) |
+| Read sparse morphs or animation tracks | `checked_geometry`, `samplers` | [Streaming](docs/STREAMS.md) |
+| Build a GLB and write it repeatedly | `Bin::append_mesh`, `Bin::finish_glb` | [Assembly](docs/FINISHED.md) |
+| Combine encoded JSON and binary data | `glb::Frame`, `glb::wrap_bin` | [Allocation costs](docs/PERFORMANCE.md) |
 
-Run `cargo bench --locked --bench geometry` for native workloads.
-Run `cargo bench --manifest-path tools/comparison/Cargo.toml --locked --bench geometry` for checked comparisons with gltf-rs 1.4.1.
-Run `cargo bench --locked --bench allocations` separately for allocation counts, total allocated bytes and peak
-live heap. See [measurements and limitations](docs/PERFORMANCE.md).
+From a checkout, run `cargo run --locked --example workflows` to try the
+[in-memory examples](examples/workflows.rs). Run `cargo doc --locked --no-deps --open` for the API reference.
 
-## Build and integrate
+## Benchmarks against gltf-rs
 
-Use the pinned Rust toolchain on little-endian Windows, Linux or macOS. Run `cargo test --locked` from a clean checkout.
-Pin a reviewed Git revision in your Cargo manifest. Registry publication is disabled.
+Median time in microseconds on a 2.78 MB GLB with 60,000 vertices, a 32-byte stride and ten sparse targets.
+Lower is faster.
 
-```toml
-[dependencies]
-inlay = { git = "https://github.com/tonewright/inlay", rev = "<full commit SHA>" }
-```
+| Operation | Inlay 0.9 | gltf-rs 1.4.1 |
+| --- | ---: | ---: |
+| Parse JSON and rename a mesh | 3.80 | 8.65 |
+| Open and read positions | 77.63 | 358.78 |
+| Read positions from an open model | 71.85 | 344.70 |
+| Read indices from an open model | 12.20 | 92.41 |
+| Expand a sparse morph | 27.34 | 308.87 |
+| Assemble into a new vector | 447.22 | 446.92 |
+| Assemble into a reused vector | 82.42 | 80.59 |
+| Prepare an owned BIN and assemble | 693.86 | 1,135.50 |
 
-The default `editable` feature provides a sonic-rs JSON tree. Set `default-features = false` to leave
-it out. Checked geometry edits and the existing serde_json `Parsed` API work in either configuration.
+Five runs on one logical CPU of a Windows i9-13900KF, Rust 1.95, default Inlay features,
+revision `22f3425`. The rename excludes serialization. Geometry reads use `GeometryReader`.
+Assembly from borrowed chunks was close. With an owned BIN, `wrap_bin` reuses its allocation.
 
-Keep one revision across direct and transitive consumers. Check with `cargo tree --locked -i inlay`.
-See [ownership](docs/BOUNDARIES.md), [roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md), [contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) and [provenance](docs/PROVENANCE.md).
+[Reproduce the comparison](docs/PERFORMANCE.md#compare-with-gltf-rs) · [Version comparisons](docs/BENCHMARKS.md)
 
-[GPL-3.0-or-later](LICENSE). No game or author assets are included.
+## Project
+
+[Scope](docs/BOUNDARIES.md) · [Changelog](CHANGELOG.md) · [Contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) · [Security](https://github.com/tonewright/inlay/blob/main/SECURITY.md) · [Source credits](docs/PROVENANCE.md) · [GPL-3.0-or-later](LICENSE)

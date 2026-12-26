@@ -1,42 +1,32 @@
-# Project boundaries
+# What Inlay checks
 
-**Status — built · 2026-12-24.** Inlay owns portable GLB storage. Consumers can adopt it independently.
+**Inlay 0.9 · 2026-12-26.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
-| Operation | Owner |
-| --- | --- |
-| Header, JSON, BIN, padding, segmented buffers | Inlay · `glb`, `parsed`, `editable`, `chunk` |
-| Append mesh parts, cache output JSON and lend segmented models | Inlay · [finished models](FINISHED.md) |
-| Construct views, accessors, skin streams and morphs | Inlay · `bin` |
-| Index read-only geometry and resolve shared storage ranges | Inlay · `reader`, `layout` |
-| Decode attributes and read existing vertex identifiers | Inlay · `accessor`, `parsed` |
-| Inspect triangle attributes, edit weights and append joints | Inlay · [skin and triangle guide](SKIN.md) |
-| Check shared storage, apply positions and compare edits | Inlay · `positions` |
-| Validate core references, scene hierarchy, palettes and topology | Inlay · `validate`, `scene`, `geometry`, `references` |
-| Check animation channels, transform stored rows and reverse dense triangles | Inlay · `animation`, `rows` |
-| Resolve selected tracks, build clips, finish storage tables and reuse decoded layouts | Inlay · [stream guide](STREAMS.md) |
-| Inspect names, append sparse position morphs and stream edits | Inlay · `metadata`, `morph`, `parsed`, `positions` |
-| Weight-sum tolerance, allowed influence count and mesh layout | Each consumer |
-| Fit identity, exact source digest, permitted meshes, correction stacks, portable shapes and replay math | Cadenza and its separate `mesh-edit` crate |
-| Scene naming, game attribute meanings, vertex mapping, coordinate conversion, Blender and native export | Overtone |
-| Opening files, permissions, staging, publishing and rollback | Each caller |
+| Task | Inlay | Your application |
+| --- | --- | --- |
+| Open a file | Checks GLB headers, lengths and embedded buffer declarations | Reads bytes, caps file size and sets [decode limits](VALIDATION.md#handling-large-inputs) |
+| Select geometry | Lists meshes, nodes, primitives and instances in document order | Resolves duplicate names and decides whether to edit every instance |
+| Edit positions | Checks storage isolation, preserves vertex order and updates changed bounds | Supplies local coordinates and decides whether to recalculate normals or tangents |
+| Read custom attributes | Decodes a named stream and preserves repeated IDs | Defines the semantic and maps IDs across topology changes |
+| Edit a skin | Checks palette slots, storage widths and individual weights | Chooses joints, influence counts, normalization and sum tolerances |
+| Read animations | Resolves selected tracks, keys and cubic tangents | Evaluates interpolation and applies transforms |
+| Write output | Emits headers, JSON, BIN data and padding | Flushes the writer, handles partial writes and replaces files |
 
-## Dependency direction
+## Before editing
 
-Both consumers can pin the same Inlay revision. Inlay builds without either checkout. Keep replay math independent of GLB.
-A standalone crate inside Cadenza would work for position edits alone. A separate repository lets format changes and
-fixture tests ship independently of authoring and runtime features.
+A mesh can pass geometry validation and still share its position accessor with another mesh.
+Changing that accessor would change both meshes. Call `check_position_edit(mesh)` to detect this
+before computing replacement positions. The position writers repeat the check.
 
-## Adoption
+A single mesh can also appear on multiple nodes. Those nodes share the mesh by design.
+Use `instances(mesh)` to check how many nodes reference it. If you need a per-node change,
+consider editing the node transform instead.
 
-1. Keep the existing consumer's selection rules. Cadenza requires a unique mesh and one instance with a single packed
-   triangle primitive. Overtone can resolve a node name and gather several primitives.
-2. Run old and new paths on the same fixtures. Compare vertex order, positions, custom lanes, rejected edits, bounds
-   and serialized output. Review regenerated model hashes separately.
-3. Switch one caller at a time and remove the replaced implementation in the same change. Keep host checks and their tests.
-4. Verify package licenses and private repository access in each build. Revert manifest and lockfile together if needed.
+See [validation scope](VALIDATION.md#validation-scope) for the checks each reader performs
+and [editing guarantees](FORMAT.md#editing-and-fidelity) for the bytes each operation preserves.
 
 ## What ships
 
-The Cargo package contains source, examples, tests, benchmarks, Cargo metadata, the README, changelog, license,
-subject documentation and native tests. Comparison tooling lives in a separate workspace. Local fixtures,
-captures, host adapters and credentials stay outside the package. Registry publishing is disabled.
+The Cargo package contains the library, tests, examples, native benchmarks, documentation,
+license and Cargo metadata. The comparison and fuzz workspaces are separate.
+Building the library requires neither gltf-rs nor a graphics application.

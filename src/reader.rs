@@ -13,7 +13,8 @@ type Result<T> = std::result::Result<T, ReadError>;
 ///
 /// Choose this path for geometry extraction. It skips unrelated JSON, including transforms, materials
 /// and extras. It checks container lengths up front and resolves physical ranges on access. Use
-/// [crate::Parsed::validated] for document-wide checks, alias analysis or editing.
+/// [crate::Parsed::validated] for geometry checks and [crate::Parsed::check_position_edit]
+/// to check whether the selected positions share storage.
 ///
 /// ```
 /// use inlay::{GeometryReader, ReadError};

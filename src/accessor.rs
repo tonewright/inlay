@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Accessors: where an attribute's elements sit in the binary chunk, and their
-//! decode into floats or integers, with a fast path for the tightly packed
-//! floats every exporter writes for positions, normals and UVs.
+//! Decode packed, interleaved and sparse glTF accessors.
+//!
+//! Use [Accessor::floats] or [Accessor::integers] to read a range into an existing slice.
+//! [Accessor::values] allocates a flat array for the entire accessor.
 
 use std::ops::Range;
 
@@ -184,7 +185,7 @@ impl<'a> Accessor<'a> {
         self
     }
 
-    /// Element `i`'s component `c` as a float, normalized integers scaled as glTF defines.
+    /// Read component `c` of element `i` as a float, applying glTF normalization.
     #[inline]
     fn float_at(raw: &[u8], component: u64, normalized: bool, c: usize) -> f32 {
         match component {
@@ -209,8 +210,9 @@ impl<'a> Accessor<'a> {
         }
     }
 
-    /// Elements `range` as floats into `out`, `W` components each, normalized integers scaled as glTF defines, components
-    /// past the accessor's width zero and past `W` left out, a sparse accessor's moved elements laid over its base.
+    /// Decode one row per element in `range`, applying normalization and sparse overrides.
+    /// The range must fit the accessor and match `out.len()`. Rows wider than `W`
+    /// are truncated. Shorter rows are padded with zeros.
     pub fn floats<const W: usize>(&self, range: std::ops::Range<usize>, out: &mut [[f32; W]]) -> Result<(), ReadError> {
         if range.start > range.end || range.end > self.count || range.len() != out.len() {
             return Err(ReadError::Malformed("invalid float output range".into()));
@@ -293,8 +295,8 @@ impl<'a> Accessor<'a> {
         }
     }
 
-    /// Elements `range` as unsigned integers into `out`, `W` components each, a sparse accessor's moved elements laid over
-    /// its base; a float accessor is malformed here.
+    /// Read unsigned integer components without normalization, applying sparse overrides.
+    /// The range must fit the accessor and match `out.len()`. Signed and float components fail.
     pub fn integers<const W: usize>(&self, range: std::ops::Range<usize>, out: &mut [[u32; W]]) -> Result<(), ReadError> {
         if range.start > range.end || range.end > self.count || range.len() != out.len() {
             return Err(ReadError::Malformed("invalid integer output range".into()));
@@ -365,17 +367,18 @@ impl<'a> Accessor<'a> {
     /// Whether integer components are normalized when read as floats.
     pub fn normalized(&self) -> bool { self.normalized }
 
-    /// How many elements it holds.
+    /// Logical element count, including implicit zeros.
     pub fn count(&self) -> usize {
         self.count
     }
 
-    /// How many components each element has.
+    /// Number of components per element.
     pub fn width(&self) -> usize {
         self.width
     }
 
-    /// Every element's components as floats, in order, a sparse accessor's moved elements laid over its base.
+    /// Decode all components into a flat float vector in element order, applying sparse overrides.
+    /// Use [Self::floats] to read a smaller range into an existing slice.
     pub fn values(&self) -> Result<Vec<f32>, ReadError> {
         self.values_with_limit(self.limit)
     }
@@ -402,7 +405,8 @@ impl<'a> Accessor<'a> {
         matches!(self.component, UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT)
     }
 
-    /// Elements `range` of an index accessor into `out`, a sparse one's moved indices laid over its base.
+    /// Read unsigned scalar indices into `out`, applying sparse overrides. The accessor must be
+    /// unnormalized. The range must fit the accessor and match `out.len()`.
     pub fn index_range(&self, range: std::ops::Range<usize>, out: &mut [u32]) -> Result<(), ReadError> {
         if self.width != 1 || !self.integral() || self.normalized || range.start > range.end || range.end > self.count || range.len() != out.len() {
             return Err(ReadError::Malformed("invalid index accessor or range".into()));

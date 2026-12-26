@@ -1,6 +1,6 @@
 # Changelog
 
-**Status — record · 2026-12-24.** Git revisions of the Inlay GLB library. Registry publishing is disabled.
+**Release history · 2026-12-26.** Changes to the Git version of Inlay.
 
 ## 0.9.0
 
@@ -9,7 +9,7 @@
 - Reject reversed byte ranges consistently on segmented and contiguous input.
 - Finish an immutable [Glb](docs/FINISHED.md) with lazy JSON serialization, borrowed inspection and ownership transfer.
 - Append mesh-local accessors and rebase references in one checked operation. Failed appends preserve the destination and mesh.
-- Retain 0.8 entry points and both feature configurations. No consumer pin or policy change is required.
+- Retain 0.8 entry points and both feature configurations.
 
 ## 0.8.0
 
@@ -18,7 +18,7 @@
 - Read selected animation tracks with a shared allocation budget. Preserve cubic tangents and reject incomplete or excess output records.
 - Build shared-clock animations and transfer builder tables into the finished document without cloning them.
 - Update downstream `Channel` literals and exhaustive patterns for the new `sampler` field. See [migration and usage](docs/STREAMS.md).
-- Compare consumer configurations against pinned 0.6 and 0.7 trees with `python tools/history.py`.
+- Compare builds without default features against pinned 0.6 and 0.7 trees with `python tools/history.py`.
 
 ## 0.7.0
 
@@ -27,7 +27,6 @@
 - Write changed skin rows directly into a GLB and explicitly widen byte joint streams.
 - Stream generated morph rows with signed-zero preservation or append sorted sparse rows with optional compact indices.
 - Isolate gltf-rs in a separate comparison workspace. Native builds, tests and benchmarks use no gltf-rs.
-
 - Assemble a GLB in an owned BIN vector with `glb::wrap_bin`. Reserving the file length up front avoids a second allocation.
 
 ## 0.6.0

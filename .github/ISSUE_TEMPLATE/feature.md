@@ -10,4 +10,4 @@ Describe the operation and the caller that needs it. Include a small synthetic e
 ## Expected contract
 
 Explain which bytes must stay unchanged, which inputs can be rejected, and any compatibility
-or memory constraints. Keep host policy and private models outside the proposal.
+or memory constraints. Use synthetic data and describe any application-specific rules separately.

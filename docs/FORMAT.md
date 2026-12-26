@@ -1,12 +1,12 @@
 # GLB editing contract
 
-**Status — built · 2026-12-24.** Byte-oriented operations on little-endian hosts. Inlay checks the fields it uses. It does not validate the full glTF schema.
+**Inlay 0.9 · 2026-12-26.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
 
 ## Container and accessors
 
 A complete version 2 GLB holds JSON and optionally one embedded BIN buffer. Input lengths and four-byte padding must
 agree. Extra chunks, URI buffers and other asset versions are rejected. `Parsed::built` accepts trusted caller-built JSON
-and aligned pieces. Each view must fit in one piece. `document_mut` hands responsibility for document consistency to the caller.
+and aligned pieces. Each view must fit in one piece.
 
 For JSON-only changes, `Editable::of` parses a full sonic-rs tree and borrows the BIN. It rejects duplicate
 `asset`, `asset.version`, `buffers` and embedded `byteLength` fields. Use unique keys throughout the document.
@@ -25,16 +25,17 @@ MAT2, MAT3, decompression and external resources are outside this version.
 Use `Bin::floats` for packed attributes. For interleaved records fill a view, call `set_stride` in bytes
 and attach each typed accessor at its own byte offset. A view's stride is fixed once attached. The builder
 checks record sizes, finite float fills, alignment and index layouts. Encoded `raw` bytes remain opaque.
-Use `views()` and `accessors()` when constructing the JSON tables, then validate the finished model.
-Unknown extension payloads can remain in untouched files. Geometry changes reject declared extensions
+Use [`finish_glb`](FINISHED.md) to add storage tables to the root, then validate the finished model.
+Unknown extension payloads can remain in untouched files. Checked position edits reject declared extensions
 and extension-bearing primitive or view layouts because private references may alias the edited bytes.
 
 ## Vertex identity
 
-Pass the attribute name explicitly. IDs may be unsigned scalars or the first lane of a scalar or VEC4 float32 attribute.
+Pass the attribute name to `model.vertex_ids(mesh, primitive, "_VERTEX_ID")`. The name is application-defined.
+IDs may be unnormalized unsigned scalars or the first component of a scalar or VEC4 float32 attribute.
 Float IDs must be integers from 0 through 16,777,215. The number of IDs must match the position count.
-Keep repetitions in order. The caller decides which repetitions represent a split vertex. Inlay never invents
-IDs for a mesh or infers identity across reorderings.
+Repeated IDs stay in order. For example, `[7, 42, 7]` produces three entries. Your application decides
+whether the two occurrences of `7` identify the same source vertex.
 
 ## Editing and fidelity
 
@@ -42,9 +43,13 @@ Select a mesh by zero-based index. Concatenate its primitives in stored order. P
 aligned float32 VEC3 values. The replacement count must match. Values stay in the local coordinate frame.
 Every instance of the mesh sees the edit. The caller can require a single instance before editing.
 
-Reject extension-bearing geometry, a reused position accessor, overlapping views, shared sparse or image storage
-and conflicting attribute lanes. Disjoint fields in a strided record are supported. These checks cover core GLB
+Position writers reject extension-bearing geometry, reused position accessors, overlapping views,
+shared sparse or image storage and conflicting attribute lanes. Disjoint fields in a strided record are supported. These checks cover core GLB
 references. They assume a structurally valid document and cannot interpret private references in extras.
+
+The table assumes a freshly parsed file with no other edits. Identical positions require identical
+float bits, including the sign of zero. Calling `document_mut` or constructing a new model with
+`Parsed::built` removes the guarantee of preserving the original JSON encoding.
 
 | Operation | Guarantee |
 | --- | --- |
@@ -54,5 +59,5 @@ references. They assume a structurally valid document and cannot interpret priva
 | Append a position morph | Keep original binary prefix, existing accessor numbers, unrelated extras and target order. Serialize new bounds and default weight as JSON numbers widened from f32. |
 | Compare an edit | Compare parsed JSON excluding selected bounds, and binary bytes outside the selected XYZ lanes. Call `positions` to validate finite values. |
 
-Bounds are not a source digest. Verify the source separately. Position edits leave normals, tangents, morph deltas and skin weights unchanged.
-[Explicit skin edits](SKIN.md) have a separate contract. The caller decides whether a geometry change requires further work.
+Position edits leave normals, tangents, morph deltas and skin weights unchanged.
+Recompute derived data if the new geometry requires it. See [skin edits](SKIN.md) for weight and palette changes.

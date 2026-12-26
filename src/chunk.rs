@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A `.glb`'s binary chunk as its readers take it: one run of bytes, as a file holds it, or the pieces its writer
-//! built it from, so a model read back by the program that built it is held once.
+//! Borrow contiguous or segmented BIN data.
+//!
+//! [Chunk::at] borrows a range within one piece. [Chunk::runs] iterates over all
+//! pieces and padding. [Chunk::whole] copies segmented data into a single buffer.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -91,7 +93,7 @@ impl<'a> Held<'a> {
     }
 }
 
-/// A binary chunk, whole or in the pieces it was built from; a buffer view lies in one of them.
+/// A borrowed binary chunk. Each buffer view must fit within one piece.
 #[derive(Clone, Copy)]
 pub struct Chunk<'a>(Of<'a>);
 
@@ -108,7 +110,7 @@ impl<'a, B: AsRef<[u8]> + ?Sized> From<&'a B> for Chunk<'a> {
 }
 
 impl<'a> Chunk<'a> {
-    /// How many bytes it holds.
+    /// Length in bytes, including padding.
     pub fn len(self) -> usize {
         match self.0 {
             Of::Whole(bytes) => bytes.len(),
@@ -116,12 +118,13 @@ impl<'a> Chunk<'a> {
         }
     }
 
-    /// Whether it holds none, as a file with no binary chunk does.
+    /// Whether the binary chunk has zero length.
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
 
-    /// The bytes at `range`; none past its end, or across two of the pieces it is held in.
+    /// Borrow a byte range. Returns `None` for reversed ranges, out-of-bounds reads,
+    /// or data that spans pieces or requires implicit padding.
     pub fn at(self, range: Range<usize>) -> Option<&'a [u8]> {
         match self.0 {
             Of::Whole(bytes) => bytes.get(range),
@@ -134,7 +137,7 @@ impl<'a> Chunk<'a> {
         }
     }
 
-    /// Its bytes in order, a run at a time.
+    /// Iterate over byte slices in file order, including padding.
     pub fn runs(self) -> impl Iterator<Item = &'a [u8]> {
         let (whole, pieces) = match self.0 {
             Of::Whole(bytes) => (Some(bytes), &[][..]),
@@ -143,7 +146,7 @@ impl<'a> Chunk<'a> {
         whole.into_iter().chain(pieces.iter().flat_map(Piece::padded))
     }
 
-    /// Its bytes in one run, copied where it is held in pieces.
+    /// Borrow contiguous data or copy segmented data into one vector.
     pub fn whole(self) -> Cow<'a, [u8]> {
         match self.0 {
             Of::Whole(bytes) => Cow::Borrowed(bytes),

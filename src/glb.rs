@@ -1,31 +1,27 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `.glb` container: a header and two chunks.
+//! Frame encoded JSON and optional binary data as a GLB.
+//!
+//! All integers are little-endian. Chunk lengths include padding to a multiple of four bytes.
+//! JSON uses spaces for padding. The optional BIN chunk uses zero bytes.
 //!
 //! ```text
-//! off  size  field
-//! 0    4     magic "glTF"
-//! 4    4     version u32 = 2
-//! 8    4     total length u32, this header included
-//! 12   4     chunk 0 length u32
-//! 16   4     chunk 0 type "JSON"
-//! 20   n     the document, padded to 4 with spaces
-//!      4     chunk 1 length u32
-//!      4     chunk 1 type "BIN\0"
-//!      n     the data, padded to 4 with zeros
+//! Offset  Bytes   Field
+//!      0      4   Magic "glTF"
+//!      4      4   Version 2
+//!      8      4   Total file length
+//!     12      4   Padded JSON length N
+//!     16      4   Chunk type "JSON"
+//!     20      N   JSON
+//!   20+N      4   Padded BIN length M (if present)
+//!   24+N      4   Chunk type "BIN\0"
+//!   28+N      M   BIN
 //! ```
 //!
-//! The two paddings differ and that is the specification's doing, not a
-//! flourish: the JSON chunk is parsed as text, so it is padded with something a
-//! parser will skip, and the binary chunk is padded with nothing.
-//!
-//! Little-endian throughout, stated rather than assumed.
+//! Use [Frame] for borrowed chunks, [wrap_bin] for an owned BIN or [write()] for multiple pieces.
+//! The caller supplies valid JSON and matching buffer declarations.
 
-// Spelled from the bytes rather than written as hexadecimal. Every one of these
-// is a four-character tag stored little-endian, so the literal reads backwards
-// and a transposed nibble is a silent one-character typo — `glTF` went out as
-// `gltF` exactly once before this line looked like this.
 const MAGIC: u32 = u32::from_le_bytes(*b"glTF");
 const VERSION: u32 = 2;
 const JSON: u32 = u32::from_le_bytes(*b"JSON");
@@ -83,7 +79,7 @@ impl<'a> Frame<'a> {
         Ok(Self { head, json: json.as_bytes(), middle, split, bin, padding: bin_len - size, total })
     }
 
-    /// The complete file length in bytes, including both headers and all padding.
+    /// Total file length in bytes, including all headers and padding.
     pub fn byte_length(&self) -> usize { self.total }
 
     fn suffix(&self) -> &[u8] { &[0; 3][..self.padding] }

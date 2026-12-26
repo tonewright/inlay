@@ -1,6 +1,6 @@
 # Reporting a security issue
 
-**Status — built · 2026-12-24.** This policy covers the latest Git release and main.
+**Security policy · 2026-12-26.** This policy covers the latest Git release and `main`.
 
 Use the repository’s **Report a vulnerability** option when available. While the repository is private,
 send a private report to a Tonewright repository administrator through your existing team contact.

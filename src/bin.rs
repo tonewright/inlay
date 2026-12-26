@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The binary chunk, and the buffer views and accessors that describe it.
+//! Build an aligned binary buffer, buffer views and accessor records.
 //!
-//! Held as 32-bit words: every view starts on four bytes as glTF requires, and a
-//! view is filled as a typed slice rather than pushed a value at a time. Bytes that
-//! arrive encoded, the pictures, are borrowed and copied once, into the file.
+//! [Bin] aligns each view to four bytes. Fill typed slices for numeric data or
+//! borrow encoded bytes with [Bin::raw]. [Bin::finish_glb] transfers the storage
+//! tables and buffer into a finished model.
 
 use std::borrow::Cow;
 
@@ -28,7 +28,7 @@ pub const ARRAY_BUFFER: u32 = 34962;
 /// Index buffer target.
 pub const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
-/// An f32 as the shortest decimal that reads back as the same f32, rather than widened to f64.
+/// Encode a finite `f32` as the shortest decimal that round-trips to the same `f32`.
 /// Reject nonfinite input instead of replacing it with a different value.
 pub fn number(v: f32) -> Result<Value, ReadError> {
     if !v.is_finite() { return Err(invalid("/number", "nonfinite JSON value")); }
@@ -41,12 +41,12 @@ pub fn numbers(values: &[f32]) -> Result<Value, ReadError> {
     values.iter().copied().map(number).collect::<Result<Vec<_>, _>>().map(Value::Array)
 }
 
-/// How wide a skin's joints are written.
+/// Storage width for joint palette indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JointWidth {
-    /// Every set in shorts.
+    /// Store every set as `u16`.
     Shorts,
-    /// A set whose every joint fits a byte in bytes, any other in shorts.
+    /// Use `u8` for each set whose indices fit in a byte and `u16` otherwise.
     Narrowest,
 }
 
@@ -94,7 +94,7 @@ impl<'a> Bin<'a> {
         self.before + self.words.len() * 4
     }
 
-    /// The chunk's bytes, in order, as the pieces it was built from.
+    /// Iterate over binary segments and their padding in file order.
     pub fn pieces(&self) -> impl Iterator<Item = &[u8]> {
         self.done.iter().flat_map(Piece::padded).chain(std::iter::once(bytemuck::cast_slice(&self.words)))
     }
@@ -110,7 +110,7 @@ impl<'a> Bin<'a> {
         self.done.iter().map(Piece::lent).chain(std::iter::once(Piece::Words(Cow::Borrowed(&self.words[..])))).collect()
     }
 
-    /// The same chunk holding its own copy of every piece it borrowed.
+    /// Copy borrowed segments and move owned segments into an independent builder.
     pub fn into_owned(self) -> Bin<'static> {
         let done = self
             .done
@@ -268,7 +268,8 @@ impl<'a> Bin<'a> {
         self.accessor(view, Component::F32, kind, count, 0)
     }
 
-    /// A primitive's triangle corners, in shorts where its `vertices` all fit one and in words otherwise.
+    /// Write complete triangles with indices below `vertices`. Uses `u16` for up to
+    /// 65,535 vertices and `u32` for larger meshes.
     pub fn indices(&mut self, vertices: usize, corners: &[u32]) -> Result<usize, ReadError> {
         if corners.is_empty() || !corners.len().is_multiple_of(3) || vertices > u32::MAX as usize
             || corners.iter().any(|&i| i as usize >= vertices) {
@@ -283,11 +284,12 @@ impl<'a> Bin<'a> {
         }
     }
 
-    /// `JOINTS_n` and `WEIGHTS_n` into `attributes`, from each vertex's `width` joints and as many weights, `width` a
-    /// multiple of four, four a set, each set's joints as `wide` says.
+    /// Write paired `JOINTS_n` and `WEIGHTS_n` attributes in groups of four lanes.
+    /// Supply `width` joints and weights per vertex. The width must be a positive multiple
+    /// of four. The `wide` argument controls the storage width of each joint set.
     ///
     /// Require finite components in 0..=1 and unit sums within 0.0001 for newly authored data.
-    /// Input readers preserve the stored sums so consumers can apply their own acceptance policy.
+    /// Readers preserve the stored sums. Use [Self::influence_streams] to apply your own tolerance.
     pub fn influences(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) -> Result<(), ReadError> {
         if width == 0 || weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>()-1.0).abs()>0.0001) {
             return Err(invalid("/attributes", "invalid weights, expected unit sum"));
@@ -436,8 +438,8 @@ impl<'a> Bin<'a> {
         Ok(self.accessors.len() - 1)
     }
 
-    /// Appends `part`, whose views and accessors number from zero, without copying
-    /// its data, and returns the index its first accessor now has.
+    /// Append `part` without copying its binary data. Return the base accessor index.
+    /// Use [Self::append_mesh] to update a single mesh’s references in the same operation.
     pub fn append(&mut self, part: Bin<'a>) -> Result<usize, ReadError> {
         self.room(part.byte_length())?;
         self.seal();
