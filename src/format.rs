@@ -76,14 +76,38 @@ impl Component {
     }
 }
 
+pub(crate) const BYTE: u64 = Component::I8 as u64;
+pub(crate) const UNSIGNED_BYTE: u64 = Component::U8 as u64;
+pub(crate) const SHORT: u64 = Component::I16 as u64;
+pub(crate) const UNSIGNED_SHORT: u64 = Component::U16 as u64;
+pub(crate) const UNSIGNED_INT: u64 = Component::U32 as u64;
+pub(crate) const FLOAT: u64 = Component::F32 as u64;
+
 impl TryFrom<u64> for Component {
     type Error = ReadError;
 
     fn try_from(code: u64) -> Result<Self, ReadError> {
         match code {
-            5120 => Ok(Self::I8), 5121 => Ok(Self::U8), 5122 => Ok(Self::I16),
-            5123 => Ok(Self::U16), 5125 => Ok(Self::U32), 5126 => Ok(Self::F32),
+            BYTE => Ok(Self::I8), UNSIGNED_BYTE => Ok(Self::U8), SHORT => Ok(Self::I16),
+            UNSIGNED_SHORT => Ok(Self::U16), UNSIGNED_INT => Ok(Self::U32), FLOAT => Ok(Self::F32),
             _ => Err(invalid("/accessors/componentType", format!("unknown component {code}"))),
         }
     }
 }
+
+pub(crate) mod mode {
+    pub(crate) const POINTS: u64 = 0;
+    pub(crate) const LINES: u64 = 1;
+    pub(crate) const LINE_LOOP: u64 = 2;
+    pub(crate) const LINE_STRIP: u64 = 3;
+    pub(crate) const TRIANGLES: u64 = 4;
+    pub(crate) const TRIANGLE_STRIP: u64 = 5;
+    pub(crate) const TRIANGLE_FAN: u64 = 6;
+}
+
+pub(crate) const F32_VEC3_BYTES: usize = size_of::<[f32; 3]>();
+pub(crate) const F32_MAT4_BYTES: usize = size_of::<[f32; 16]>();
+pub(crate) const JOINTS_U8_BYTES: usize = size_of::<[u8; 4]>();
+pub(crate) const JOINTS_U16_BYTES: usize = size_of::<[u16; 4]>();
+pub(crate) const WEIGHTS_BYTES: usize = size_of::<[f32; 4]>();
+pub(crate) const JOINT_CAPACITY: usize = u16::MAX as usize + 1;

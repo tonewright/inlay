@@ -3,6 +3,7 @@
 
 //! Batch edits of stored float rows. The caller owns transforms and updates to JSON bounds.
 
+use crate::format::{FLOAT, mode};
 use serde_json::Value;
 use crate::{Accessor, ReadError, invalid, accessor::{byte_field, number, laid}, scene::array};
 
@@ -90,7 +91,7 @@ pub fn edit_rows(doc: &Value, source: &[u8], capacity: usize,
         for p in array(m, "primitives")? {
             if p.get("extensions").is_some() { return Err(invalid("/primitives","extended geometry")); }
             if let Some(v) = p.get("indices") {
-                mark(&mut roles, &mut conflicts, v, Role::Indices(p["mode"].as_u64().unwrap_or(4)))?;
+                mark(&mut roles, &mut conflicts, v, Role::Indices(p["mode"].as_u64().unwrap_or(mode::TRIANGLES)))?;
             }
             for (i, block) in std::iter::once(&p["attributes"]).chain(array(p,"targets")?).enumerate() {
                 for (key, v) in block.as_object().ok_or_else(|| invalid("/attributes","expected object"))? {
@@ -158,7 +159,7 @@ impl RowEditor<'_> {
         self.check(id, shape, N*4)?;
         let acc = Accessor::of(self.doc, self.source, id)?;
         let a = &self.doc["accessors"][id];
-        if acc.component_type()!=5126 || acc.normalized() { return Err(invalid("/accessors","expected float32")); }
+        if acc.component_type()!=FLOAT || acc.normalized() { return Err(invalid("/accessors","expected float32")); }
         crate::validate::validate_layout(self.doc,a,"/accessors")?;
         let mut visit = |field:&Value, n| -> Result<()> {
             let (r,stride) = laid(self.doc, self.bytes.len(), number(&field["bufferView"],"bufferView")?,

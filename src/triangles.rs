@@ -6,6 +6,7 @@
 //! Each primitive has its own vertex indices. Add [Primitive::base] to a local
 //! index to address the concatenated mesh positions.
 
+use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, mode};
 use serde_json::Value;
 
 use crate::{Accessor, Chunk, ReadError, Limits, Parsed, accessor::number};
@@ -49,7 +50,7 @@ fn malformed(why: &str) -> ReadError {
 
 impl<'a> Primitive<'a> {
     fn of(document: &'a Value, bin: Chunk<'a>, primitive: &'a Value, base: usize, limits: Limits, unordered: bool) -> Result<Primitive<'a>, ReadError> {
-        if primitive.get("mode").is_some_and(|v| v != 4) {
+        if primitive.get("mode").is_some_and(|v| v != mode::TRIANGLES) {
             return Err(ReadError::Unsupported("a primitive that is not triangles".into()));
         }
         let attributes = &primitive["attributes"];
@@ -64,11 +65,12 @@ impl<'a> Primitive<'a> {
         check(attributes)?;
         let accessor = |at: &Value| Accessor::of(document, bin, number(at, "accessor")?).map(|a| a.limited(limits));
         let position = accessor(&attributes["POSITION"])?;
-        if position.width() != 3 || position.component_type() != 5126 { return Err(malformed("expected float POSITION VEC3")); }
+        if position.width() != 3 || position.component_type() != FLOAT { return Err(malformed("expected float POSITION VEC3")); }
         let count = position.count();
         let empty = unordered && primitive.get("indices").and_then(Value::as_u64).is_some_and(|id| {
             let a = &document["accessors"][id as usize];
-            a["count"] == 0 && a["type"] == "SCALAR" && matches!(a["componentType"].as_u64(), Some(5121|5123|5125))
+            a["count"] == 0 && a["type"] == "SCALAR"
+                && matches!(a["componentType"].as_u64(), Some(UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT))
         });
         let indices = if empty { None } else { primitive.get("indices").map(accessor).transpose()? };
         if indices.as_ref().is_some_and(|i| !i.integral() || i.normalized() || i.width() != 1) {
@@ -84,7 +86,7 @@ impl<'a> Primitive<'a> {
             check(target)?;
             if let Some(at) = target.get("POSITION") {
                 let moved = Accessor::from_document(document, bin, number(at, "target POSITION")?, unordered)?.limited(limits);
-                if moved.count() != count || moved.width() != 3 || moved.component_type() != 5126 {
+                if moved.count() != count || moved.width() != 3 || moved.component_type() != FLOAT {
                     return Err(malformed("a morph target does not span its primitive"));
                 }
                 let name = target["POSITION"].as_u64().and_then(|at| document["accessors"][at as usize]["name"].as_str());

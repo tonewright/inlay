@@ -3,6 +3,8 @@
 
 //! Read a GLB from bytes or from a document and its binary segments.
 
+use crate::format::FLOAT;
+use crate::glb::{FILE_HEADER, CHUNK_HEADER, JSON_OFFSET};
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -102,18 +104,20 @@ impl<'a> Parsed<'a> {
         self.accessor(id as usize)
     }
 
-    /// Ordered vertex identifiers from unsigned scalars or the first lane of float attributes. Repeated IDs are preserved for split vertices.
+    /// Ordered vertex identifiers from unsigned scalars or the first lane of float attributes.
+    /// Float IDs must be integers in 0..2²⁴. Repeated IDs are preserved for split vertices.
     pub fn vertex_ids(&self, mesh: usize, primitive: usize, semantic: &str) -> Result<Vec<u32>, ReadError> {
         let ids = self.attribute(mesh, primitive, semantic)?;
         if ids.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
             return Err(ReadError::Malformed("vertex ID count differs from POSITION".into()));
         }
         crate::budget(ids.count(), 4, self.limits.decoded_bytes)?;
-        if ids.component_type() == 5126 && matches!(ids.width(), 1 | 4) {
+        if ids.component_type() == FLOAT && matches!(ids.width(), 1 | 4) {
+            const ID_LIMIT: f32 = (1u32 << f32::MANTISSA_DIGITS) as f32;
             let mut values = vec![[0.0]; ids.count()];
             ids.floats(0..ids.count(), &mut values)?;
             return values.into_iter().map(|[v]| {
-                if (0.0..16_777_216.0).contains(&v) && v.fract() == 0.0 { Ok(v as u32) }
+                if (0.0..ID_LIMIT).contains(&v) && v.fract() == 0.0 { Ok(v as u32) }
                 else { Err(ReadError::Malformed("vertex ID is not an exact 24-bit integer".into())) }
             }).collect();
         }
@@ -129,11 +133,11 @@ fn word(data: &[u8], at: usize) -> Result<usize, ReadError> {
 }
 
 pub(crate) fn header(data: &[u8]) -> Result<(usize, usize), ReadError> {
-    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || data.get(16..20) != Some(b"JSON") {
+    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || data.get(FILE_HEADER + 4..JSON_OFFSET) != Some(b"JSON") {
         return Err(ReadError::Malformed("invalid GLB 2.0 header".into()));
     }
-    let (total, len) = (word(data, 8)?, word(data, 12)?);
-    if total < 20 || !total.is_multiple_of(4) || !len.is_multiple_of(4) || len > total - 20 {
+    let (total, len) = (word(data, 8)?, word(data, FILE_HEADER)?);
+    if total < JSON_OFFSET || !total.is_multiple_of(4) || !len.is_multiple_of(4) || len > total - JSON_OFFSET {
         return Err(ReadError::Malformed("invalid JSON chunk length".into()));
     }
     Ok((total,len))
@@ -143,7 +147,7 @@ pub(crate) fn header(data: &[u8]) -> Result<(usize, usize), ReadError> {
 pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
     let (total, len) = header(data)?;
     if total != data.len() { return Err(ReadError::Malformed("invalid GLB length".into())); }
-    Ok(20..20+len)
+    Ok(JSON_OFFSET..JSON_OFFSET + len)
 }
 
 pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
@@ -152,10 +156,10 @@ pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
     let bin = if data.len() == at { &[][..] } else {
         let tail = &data[at..];
         let len = word(tail, 0)?;
-        if tail.get(4..8) != Some(b"BIN\0") || len % 4 != 0 || len != tail.len() - 8 {
+        if tail.get(4..CHUNK_HEADER) != Some(b"BIN\0") || len % 4 != 0 || len != tail.len() - CHUNK_HEADER {
             return Err(ReadError::Malformed("invalid BIN length or unexpected chunk".into()));
         }
-        &tail[8..]
+        &tail[CHUNK_HEADER..]
     };
     Ok((&data[json], bin))
 }
@@ -183,7 +187,7 @@ pub(crate) fn check_header(version: Option<&str>, buffers: bool, embedded: Optio
     if !buffers && size == 0 { return Ok(()); }
     let declared = embedded.ok_or_else(|| ReadError::Unsupported("expected a single embedded buffer".into()))?
         .ok_or_else(|| ReadError::Malformed("missing buffer length".into()))?;
-    if declared > size as u64 || size as u64 - declared > 3 {
+    if !crate::glb::matches_bin_length(declared, size) {
         return Err(ReadError::Malformed("buffer length differs from BIN".into()));
     }
     Ok(())

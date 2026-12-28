@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Checked edits to existing skin storage.
+use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_MAT4_BYTES,
+    JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, JOINT_CAPACITY};
 use serde_json::{Value, json};
 use crate::{Bin, InfluenceSet, Parsed, ReadError, budget, invalid};
 use crate::accessor::{byte_field, laid, number};
@@ -14,9 +16,9 @@ fn lane(file: &Parsed<'_>, index: &Value, n: usize, joint: bool) -> Result<(Span
     let accessor = number(index, "skin attribute")?;
     let a = &file.document()["accessors"][accessor];
     let size = match (joint, a["componentType"].as_u64()) {
-        (true, Some(5121)) => 4,
-        (true, Some(5123)) => 8,
-        (false, Some(5126)) => 16,
+        (true, Some(UNSIGNED_BYTE)) => JOINTS_U8_BYTES,
+        (true, Some(UNSIGNED_SHORT)) => JOINTS_U16_BYTES,
+        (false, Some(FLOAT)) => WEIGHTS_BYTES,
         _ => return Err(ReadError::Unsupported("expected unsigned joints and float weights".into())),
     };
     if a["type"] != "VEC4" || a.get("normalized").is_some_and(|x| x != false)
@@ -69,8 +71,10 @@ impl Parsed<'_> {
     pub fn replace_influences(&mut self, mesh: usize, primitive: usize, skin: usize, sets: &[InfluenceSet]) -> Result<()> {
         let spans = self.skin_spans(mesh,primitive,skin,sets)?;
         let unchanged = spans.iter().zip(sets).all(|((j, width, w), set)| {
-            if !matches::<16>(self, w, bytemuck::cast_slice(&set.weights)) { return false; }
-            if *width == 8 { return matches::<8>(self, j, bytemuck::cast_slice(&set.joints)); }
+            if !matches::<WEIGHTS_BYTES>(self, w, bytemuck::cast_slice(&set.weights)) { return false; }
+            if *width == JOINTS_U16_BYTES {
+                return matches::<JOINTS_U16_BYTES>(self, j, bytemuck::cast_slice(&set.joints));
+            }
             self.bin().at(j.bytes.clone()).is_some_and(|bytes| bytes.chunks(j.stride).zip(&set.joints)
                 .all(|(record, row)| record[..4] == row.map(|id| id as u8)))
         });
@@ -85,7 +89,7 @@ impl Parsed<'_> {
     pub fn influences_to_bytes(&self, mesh:usize, primitive:usize, skin:usize, sets:&[InfluenceSet]) -> Result<Vec<u8>> {
         let spans = self.skin_spans(mesh,primitive,skin,sets)?;
         let mut bytes=self.to_bytes()?;
-        let start=crate::json_chunk(&bytes)?.end+8;
+        let start=crate::json_chunk(&bytes)?.end + crate::glb::CHUNK_HEADER;
         Self::apply(&mut bytes[start..],spans,sets);
         Ok(bytes)
     }
@@ -111,7 +115,7 @@ impl Parsed<'_> {
             if set.joints.len() != n || set.weights.len() != n {
                 return Err(invalid("/attributes", "skin edit count differs from POSITION"));
             }
-            let limit = if width == 4 { palette.min(256) } else { palette };
+            let limit = if width == JOINTS_U8_BYTES { palette.min(u8::MAX as usize + 1) } else { palette };
             if set.joints.as_flattened().iter().copied().max().is_some_and(|id| id as usize >= limit) {
                 return Err(invalid(format!("JOINTS_{i}"), "joint exceeds palette or storage width"));
             }
@@ -125,16 +129,16 @@ impl Parsed<'_> {
 
     fn apply(bin:&mut [u8],spans:Vec<(Span,usize,Span)>,sets:&[InfluenceSet]) {
         for ((j, width, w), set) in spans.into_iter().zip(sets) {
-            if width == 4 && j.stride == 4 {
+            if width == JOINTS_U8_BYTES && j.stride == width {
                 for (dst, &id) in bin[j.bytes].iter_mut().zip(set.joints.as_flattened()) { *dst = id as u8; }
-            } else if width == 4 {
+            } else if width == JOINTS_U8_BYTES {
                 for (dst, row) in bin[j.bytes].chunks_mut(j.stride).zip(&set.joints) {
                     dst[..4].copy_from_slice(&row.map(|id| id as u8));
                 }
             } else {
-                store::<8>(bin, &j, bytemuck::cast_slice(&set.joints));
+                store::<JOINTS_U16_BYTES>(bin, &j, bytemuck::cast_slice(&set.joints));
             }
-            store::<16>(bin, &w, bytemuck::cast_slice(&set.weights));
+            store::<WEIGHTS_BYTES>(bin, &w, bytemuck::cast_slice(&set.weights));
         }
     }
 
@@ -148,15 +152,15 @@ impl Parsed<'_> {
         let at=&doc["meshes"][mesh]["primitives"][primitive]["attributes"][&key];
         let count=self.attribute(mesh,primitive,"POSITION")?.count();
         let (span,width)=lane(self,at,count,true)?;
-        if width==8 {return Ok(false);}
+        if width==JOINTS_U16_BYTES {return Ok(false);}
         let start=self.bin().len();
         let bad=|| invalid("/buffers","expected aligned embedded storage for joints");
         let view=doc["bufferViews"].as_array().ok_or_else(bad)?.len();
         let link=doc["accessors"].as_array().ok_or_else(bad)?.len();
         if !doc["buffers"].as_array().is_some_and(|b| b.len()==1 && b[0].get("uri").is_none())
-            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| n>start as u64 || start as u64-n>3)
-            || !start.is_multiple_of(4) || start as u64+count as u64*8>u32::MAX as u64 {return Err(bad());}
-        budget(count,8,self.limits.decoded_bytes)?;
+            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| !crate::glb::matches_bin_length(n, start))
+            || !start.is_multiple_of(4) || start as u64 + count as u64 * JOINTS_U16_BYTES as u64 > u32::MAX as u64 {return Err(bad());}
+        budget(count,JOINTS_U16_BYTES,self.limits.decoded_bytes)?;
         let mut part=Bin::default();
         let raw=self.bin().at(span.bytes).ok_or_else(bad)?;
         part.view_u16(count*4,Some(crate::bin::ARRAY_BUFFER),|out|{
@@ -169,10 +173,10 @@ impl Parsed<'_> {
         let mut a=doc["accessors"][span.accessor].clone();
         a["bufferView"]=json!(view);
         a["byteOffset"]=json!(0);
-        a["componentType"]=json!(5123);
+        a["componentType"]=json!(UNSIGNED_SHORT);
         self.bin.append(part.into_pieces());
         let d=self.document_mut();
-        d["buffers"][0]["byteLength"]=json!(start+count*8);
+        d["buffers"][0]["byteLength"]=json!(start + count * JOINTS_U16_BYTES);
         d["bufferViews"].as_array_mut().unwrap().push(v);
         d["accessors"].as_array_mut().unwrap().push(a);
         d["meshes"][mesh]["primitives"][primitive]["attributes"][key]=json!(link);
@@ -192,7 +196,7 @@ impl Parsed<'_> {
         let old = self.skin_joints(skin)?;
         if additions.is_empty() { return Ok(()); }
         let count = old.len().saturating_add(additions.len());
-        if count > 65536 { return Err(invalid("/skins", "joint index exceeds u16")); }
+        if count > JOINT_CAPACITY { return Err(invalid("/skins", "joint index exceeds u16")); }
         let nodes = doc["nodes"].as_array().map_or(0, Vec::len);
         let mut seen = std::collections::HashSet::with_capacity(count);
         if old.iter().any(|&id| !seen.insert(id)) || additions.iter().any(|(id, m)|
@@ -214,7 +218,7 @@ impl Parsed<'_> {
         }
         let key = "inverseBindMatrices";
         if doc["skins"][skin].get(key).is_some() || additions.iter().any(|(_, m)| *m != IDENTITY) {
-            budget(count, 64, self.limits.decoded_bytes)?;
+            budget(count, F32_MAT4_BYTES, self.limits.decoded_bytes)?;
             let mut binds = self.inverse_bind_matrices(skin)?.unwrap_or_else(|| vec![IDENTITY; old.len()]);
             binds.extend(additions.iter().map(|(_, m)| *m));
             let start = self.bin().len();
@@ -222,8 +226,8 @@ impl Parsed<'_> {
             let view = doc["bufferViews"].as_array().ok_or_else(bad)?.len();
             let id = doc["accessors"].as_array().ok_or_else(bad)?.len();
             if !doc["buffers"].as_array().is_some_and(|b| b.len() == 1 && b[0].get("uri").is_none())
-                || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| n > start as u64 || start as u64 - n > 3)
-                || !start.is_multiple_of(4) || start as u64 + count as u64 * 64 > u32::MAX as u64 {
+                || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| !crate::glb::matches_bin_length(n, start))
+                || !start.is_multiple_of(4) || start as u64 + count as u64 * F32_MAT4_BYTES as u64 > u32::MAX as u64 {
                 return Err(bad());
             }
             let mut part = Bin::default();
@@ -236,7 +240,7 @@ impl Parsed<'_> {
             let doc = self.document_mut();
             doc["bufferViews"].as_array_mut().unwrap().push(v);
             doc["accessors"].as_array_mut().unwrap().push(a);
-            doc["buffers"][0]["byteLength"] = json!(start + count*64);
+            doc["buffers"][0]["byteLength"] = json!(start + count * F32_MAT4_BYTES);
             doc["skins"][skin][key] = json!(id);
         }
         self.document_mut()["skins"][skin]["joints"].as_array_mut().unwrap()

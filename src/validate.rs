@@ -3,6 +3,7 @@
 
 //! Check embedded storage, geometry and scene references.
 
+use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT, JOINT_CAPACITY, mode};
 use std::collections::BTreeSet;
 use serde_json::Value;
 use crate::{Accessor, Parsed, ReadError, invalid, accessor::{byte_field, number}};
@@ -30,8 +31,8 @@ pub(crate) fn validate_layout(doc: &Value, a: &Value, path: &str) -> Result<()> 
         Ok(())
     };
     let component = |v: &Value| match v["componentType"].as_u64() {
-        Some(5120|5121) => 1,
-        Some(5122|5123) => 2,
+        Some(BYTE | UNSIGNED_BYTE) => 1,
+        Some(SHORT | UNSIGNED_SHORT) => 2,
         _ => 4,
     };
     if a.get("bufferView").is_some() { aligned(a, component(a), false)?; }
@@ -128,7 +129,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
     if let Some(material) = p.get("material") {
         index(material, array(model.document(), "materials")?.len(), &format!("{path}/material"))?;
     }
-    if pos.component_type() != 5126 || pos.width() != 3 { return Err(invalid(path, "invalid POSITION format")); }
+    if pos.component_type() != FLOAT || pos.width() != 3 { return Err(invalid(path, "invalid POSITION format")); }
     let n = pos.count();
     let mut pairs = 0;
     let mut weights = 0;
@@ -140,8 +141,8 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         if a.has_base() && (!byte_field(record, "byteOffset")?.is_multiple_of(4) || !a.stride().is_multiple_of(4)) {
             return Err(invalid(at, "vertex data must be four-byte aligned"));
         }
-        let float = a.component_type() == 5126;
-        let normalized = matches!(a.component_type(), 5121|5123) && a.normalized();
+        let float = a.component_type() == FLOAT;
+        let normalized = matches!(a.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && a.normalized();
         let good = match name.as_str() {
             "NORMAL" => float && a.width() == 3,
             "TANGENT" => float && a.width() == 4,
@@ -157,7 +158,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
     for set in 0..pairs {
         let j = field(&p["attributes"][format!("JOINTS_{set}")], accessors, &path)?;
         let w = field(&p["attributes"][format!("WEIGHTS_{set}")], accessors, &path)?;
-        crate::geometry::influences(j, w, n, palette.unwrap_or(65536), &path, None)?;
+        crate::geometry::influences(j, w, n, palette.unwrap_or(JOINT_CAPACITY), &path, None)?;
     }
     let corners = if let Some(id) = p.get("indices") {
         let a = field(id, accessors, &format!("{path}/indices"))?;
@@ -167,10 +168,13 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         crate::geometry::indices(a, n, &format!("{path}/indices"), None)?;
         a.count()
     } else { n };
-    let mode = p.get("mode").map_or(Some(4), Value::as_u64);
-    if !match mode {
-        Some(0) => true, Some(1) => corners.is_multiple_of(2), Some(2|3) => corners >= 2,
-        Some(4) => corners.is_multiple_of(3), Some(5|6) => corners >= 3, _ => false,
+    if !match p.get("mode").map_or(Some(mode::TRIANGLES), Value::as_u64) {
+        Some(mode::POINTS) => true,
+        Some(mode::LINES) => corners.is_multiple_of(2),
+        Some(mode::LINE_LOOP | mode::LINE_STRIP) => corners >= 2,
+        Some(mode::TRIANGLES) => corners.is_multiple_of(3),
+        Some(mode::TRIANGLE_STRIP | mode::TRIANGLE_FAN) => corners >= 3,
+        _ => false,
     } { return Err(invalid(path, "invalid primitive mode or index count")); }
     for (i, target) in array(p, "targets")?.iter().enumerate() {
         let path = format!("{path}/targets/{i}");
@@ -178,7 +182,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         for (semantic, id) in fields {
             let a = field(id, accessors, &format!("{path}/{semantic}"))?;
             if !matches!(semantic.as_str(), "POSITION"|"NORMAL"|"TANGENT") || !attrs.contains_key(semantic)
-                || a.width() != 3 || a.count() != n || a.component_type() != 5126 {
+                || a.width() != 3 || a.count() != n || a.component_type() != FLOAT {
                 return Err(invalid(&path, "invalid morph data"));
             }
         }
@@ -229,7 +233,7 @@ impl<'a> Parsed<'a> {
             if buffers.len() != 1 || buffers[0].get("uri").is_some() { return Err(invalid("/buffers", "expected one embedded buffer")); }
             let n = number(&buffers[0]["byteLength"], "buffer length")
                 .map_err(|_| invalid("/buffers/0/byteLength", "missing buffer length"))?;
-            if n == 0 || n>size || size-n>3 { return Err(invalid("/buffers/0/byteLength", "invalid BIN length")); }
+            if n == 0 || !crate::glb::matches_bin_length(n as u64, size) { return Err(invalid("/buffers/0/byteLength", "invalid BIN length")); }
         }
         let views = array(doc, "bufferViews")?;
         for (i, view) in views.iter().enumerate() {

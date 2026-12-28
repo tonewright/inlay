@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::format::mode;
 use crate::{Accessor,Parsed,ReadError,invalid,scene::{array,index},geometry::{index_blocks,influence_blocks}};
 use serde_json::Value;
 
@@ -71,7 +72,7 @@ impl CheckedGeometry<'_> {
         list.iter().map(|p|{
             let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"POSITION")?;
             Ok(CheckedPrimitive {source:p,table:&self.accessors,vertices:self.accessors[pos].count(),
-                mode:p.get("mode").map_or(Ok(4),|v|index(v,7,"mode"))? as u32,targets:array(p,"targets")?.len()})
+                mode:crate::scene::primitive_mode(p)?,targets:array(p,"targets")?.len()})
         }).collect()
     }
 }
@@ -109,7 +110,7 @@ impl CheckedPrimitive<'_> {
     /// Visit explicit triangle indices in storage order, returning the corner count.
     pub fn visit_indices(&self, visit:impl FnMut(&[u32])->Result<()>) -> Result<usize> {
         let a=self.indices().ok_or_else(||invalid("/indices","missing indices"))?;
-        if self.mode!=4 || !a.count().is_multiple_of(3) {return Err(invalid("/indices","expected triangles"));}
+        if self.mode != mode::TRIANGLES as u32 || !a.count().is_multiple_of(3) {return Err(invalid("/indices","expected triangles"));}
         index_blocks(a,self.vertices,"/indices",visit)?;
         Ok(a.count())
     }

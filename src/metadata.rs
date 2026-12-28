@@ -3,6 +3,7 @@
 
 //! A typed, read-only projection of GLB metadata. Skips binary data and unrelated JSON.
 
+use crate::glb::JSON_OFFSET;
 use std::io::Read;
 use serde::Deserialize;
 use crate::{ReadError, budget};
@@ -73,7 +74,7 @@ pub struct NodeInfo {
 pub fn json_prefix_len(header: &[u8], max_json_bytes: usize) -> Result<usize, ReadError> {
     let (_, len) = crate::parsed::header(header)?;
     budget(len, 1, max_json_bytes)?;
-    Ok(20 + len)
+    Ok(JSON_OFFSET + len)
 }
 
 /// Deserialize any owned JSON projection. Stops before the BIN header and checks
@@ -86,9 +87,9 @@ pub fn json_prefix_len(header: &[u8], max_json_bytes: usize) -> Result<usize, Re
 /// # Ok(()) }
 /// ```
 pub fn read_json<T: serde::de::DeserializeOwned>(mut reader: impl Read, max_json_bytes: usize) -> Result<T, ReadError> {
-    let mut header = [0; 20];
+    let mut header = [0; JSON_OFFSET];
     reader.read_exact(&mut header)?;
-    let len = json_prefix_len(&header, max_json_bytes)? - 20;
+    let len = json_prefix_len(&header, max_json_bytes)? - JSON_OFFSET;
     let mut json = vec![0; len];
     reader.read_exact(&mut json)?;
     serde_json::from_slice(&json).map_err(|e| ReadError::Malformed(e.to_string()))
@@ -130,6 +131,6 @@ impl Metadata {
 /// Use [json_prefix_len] to determine the exact number of bytes to read.
 pub fn prefix_json<'a, T: serde::Deserialize<'a>>(prefix: &'a [u8], max_json_bytes: usize) -> Result<T, ReadError> {
     let end = json_prefix_len(prefix, max_json_bytes)?;
-    let bytes = prefix.get(20..end).ok_or_else(|| ReadError::Malformed("truncated GLB prefix".into()))?;
+    let bytes = prefix.get(JSON_OFFSET..end).ok_or_else(|| ReadError::Malformed("truncated GLB prefix".into()))?;
     serde_json::from_slice(bytes).map_err(|e| ReadError::Malformed(e.to_string()))
 }

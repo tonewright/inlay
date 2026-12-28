@@ -3,6 +3,7 @@
 
 //! Read geometry without allocating an editable JSON tree.
 
+use crate::format::{FLOAT, mode};
 use std::collections::BTreeMap;
 use serde::Deserialize;
 use crate::{Accessor, ReadError, invalid, layout::{Descriptor, Object, View, Views}};
@@ -101,7 +102,7 @@ impl<'a> GeometryReader<'a> {
         }
         let bin = match &index.buffers[..] {
             [] if bin.is_empty() && index.buffer_views.is_empty() => bin,
-            [b] if b.uri.is_none() && b.size <= bin.len() && bin.len() - b.size <= 3 => &bin[..b.size],
+            [b] if b.uri.is_none() && crate::glb::matches_bin_length(b.size as u64, bin.len()) => &bin[..b.size],
             _ => return Err(invalid("/buffers", "expected one embedded buffer matching BIN")),
         };
         Ok(Self { limits, index, bin })
@@ -147,7 +148,7 @@ impl<'a> GeometryReader<'a> {
         let p = self.primitive(mesh, primitive)?;
         let path = format!("/meshes/{mesh}/primitives/{primitive}/indices");
         let a = self.accessor(p.indices.ok_or_else(|| invalid(&path, "missing indices"))?)?;
-        if p.mode.unwrap_or(4) != 4 || !a.count().is_multiple_of(3) {
+        if p.mode.is_some_and(|m| m != mode::TRIANGLES as u32) || !a.count().is_multiple_of(3) {
             return Err(invalid(path, "expected complete triangles"));
         }
         let n = self.attribute(mesh, primitive, "POSITION")?.count();
@@ -162,7 +163,7 @@ impl<'a> GeometryReader<'a> {
         let id = p.targets.get(target).and_then(|t| t.position)
             .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/targets/{target}"), "missing POSITION"))?;
         let a = self.accessor(id)?;
-        if a.component_type() != 5126 || a.width() != 3 || a.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
+        if a.component_type() != FLOAT || a.width() != 3 || a.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
             return Err(invalid(format!("/accessors/{id}"), "invalid morph data"));
         }
         a.check_finite()?;

@@ -6,18 +6,12 @@
 //! Use [Accessor::floats] or [Accessor::integers] to read a range into an existing slice.
 //! [Accessor::values] allocates a flat array for the entire accessor.
 
+use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, F32_VEC3_BYTES};
 use std::ops::Range;
 
 use serde_json::Value;
 
 use super::{Chunk, ReadError};
-
-const BYTE: u64 = 5120;
-const UNSIGNED_BYTE: u64 = 5121;
-const SHORT: u64 = 5122;
-const UNSIGNED_SHORT: u64 = 5123;
-const UNSIGNED_INT: u64 = 5125;
-const FLOAT: u64 = 5126;
 
 /// One accessor, resolved against the binary chunk.
 pub struct Accessor<'a> {
@@ -192,19 +186,19 @@ impl<'a> Accessor<'a> {
             FLOAT => f32::from_le_bytes(raw[c * 4..c * 4 + 4].try_into().unwrap()),
             UNSIGNED_BYTE => {
                 let v = raw[c] as f32;
-                if normalized { v / 255.0 } else { v }
+                if normalized { v / u8::MAX as f32 } else { v }
             }
             BYTE => {
                 let v = raw[c] as i8 as f32;
-                if normalized { (v / 127.0).max(-1.0) } else { v }
+                if normalized { (v / i8::MAX as f32).max(-1.0) } else { v }
             }
             UNSIGNED_SHORT => {
                 let v = u16::from_le_bytes(raw[c * 2..c * 2 + 2].try_into().unwrap()) as f32;
-                if normalized { v / 65535.0 } else { v }
+                if normalized { v / u16::MAX as f32 } else { v }
             }
             SHORT => {
                 let v = i16::from_le_bytes(raw[c * 2..c * 2 + 2].try_into().unwrap()) as f32;
-                if normalized { (v / 32767.0).max(-1.0) } else { v }
+                if normalized { (v / i16::MAX as f32).max(-1.0) } else { v }
             }
             _ => u32::from_le_bytes(raw[c * 4..c * 4 + 4].try_into().unwrap()) as f32,
         }
@@ -351,7 +345,7 @@ impl<'a> Accessor<'a> {
         let bad = if self.stride == self.width * 4 {
             invalid(self.bytes)
         } else if self.width == 3 {
-            self.bytes.chunks(self.stride).any(|r| invalid(&r[..12]))
+            self.bytes.chunks(self.stride).any(|r| invalid(&r[..F32_VEC3_BYTES]))
         } else {
             self.bytes.chunks(self.stride).any(|r| invalid(&r[..self.width * 4]))
         };
@@ -480,8 +474,8 @@ impl<'a> Accessor<'a> {
     #[inline]
     pub(crate) fn sparse_xyz(&self, mut visit: impl FnMut(u32,[f32;3])->Result<(),ReadError>) -> Result<(),ReadError> {
         if let Some(sparse) = &self.sparse {
-            let mut store = |id,raw:&[u8;12]| visit(id,bytemuck::pod_read_unaligned(raw));
-            let rows = sparse.values.as_chunks::<12>().0;
+            let mut store = |id,raw:&[u8;F32_VEC3_BYTES]| visit(id,bytemuck::pod_read_unaligned(raw));
+            let rows = sparse.values.as_chunks::<F32_VEC3_BYTES>().0;
             match sparse.index_component {
                 UNSIGNED_BYTE => for (&i,v) in sparse.indices.iter().zip(rows) {store(u32::from(i),v)?;},
                 UNSIGNED_SHORT => for (&i,v) in sparse.indices.as_chunks::<2>().0.iter().zip(rows) {store(u32::from(u16::from_le_bytes(i)),v)?;},

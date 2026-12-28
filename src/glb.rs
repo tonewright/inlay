@@ -22,6 +22,12 @@
 //! Use [Frame] for borrowed chunks, [wrap_bin] for an owned BIN or [write()] for multiple pieces.
 //! The caller supplies valid JSON and matching buffer declarations.
 
+pub(crate) const FILE_HEADER: usize = size_of::<[u32; 3]>();
+pub(crate) const CHUNK_HEADER: usize = size_of::<[u32; 2]>();
+pub(crate) const JSON_OFFSET: usize = FILE_HEADER + CHUNK_HEADER;
+const MAX_PADDING: usize = 3;
+const MIDDLE_BYTES: usize = MAX_PADDING + CHUNK_HEADER;
+
 const MAGIC: u32 = u32::from_le_bytes(*b"glTF");
 const VERSION: u32 = 2;
 const JSON: u32 = u32::from_le_bytes(*b"JSON");
@@ -29,12 +35,16 @@ const BIN: u32 = u32::from_le_bytes(*b"BIN\0");
 
 use std::io::{self, Write};
 
+pub(crate) fn matches_bin_length(declared: u64, size: usize) -> bool {
+    declared <= size as u64 && size as u64 - declared <= MAX_PADDING as u64
+}
+
 /// Compute the padded file size, rejecting containers that exceed the GLB 32-bit limit.
 #[inline]
 pub fn length(json: usize, data: usize) -> io::Result<usize> {
     let overflow = || io::Error::other("GLB exceeds 32-bit file length");
     let padded = |n: usize| n.checked_next_multiple_of(4).ok_or_else(overflow);
-    let header = if data == 0 { 20usize } else { 28 };
+    let header = if data == 0 { JSON_OFFSET } else { JSON_OFFSET + CHUNK_HEADER };
     let prefix = header.checked_add(padded(json)?).ok_or_else(overflow)?;
     prefix.checked_add(padded(data)?).filter(|&n| n <= u32::MAX as usize).ok_or_else(overflow)
 }
@@ -45,9 +55,9 @@ pub fn length(json: usize, data: usize) -> io::Result<usize> {
 /// Construct with [Self::new], then call [Self::slices] to send scatter/gather I/O or
 /// [Self::to_vec] when a contiguous file is required. Use [wrap_bin] to reuse an owned BIN.
 pub struct Frame<'a> {
-    head: [u8; 20],
+    head: [u8; JSON_OFFSET],
     json: &'a [u8],
-    middle: [u8; 11],
+    middle: [u8; MIDDLE_BYTES],
     split: usize,
     bin: &'a [u8],
     padding: usize,
@@ -67,14 +77,14 @@ impl<'a> Frame<'a> {
         let total = length(json.len(), size)?;
         let json_len = json.len().next_multiple_of(4);
         let bin_len = size.next_multiple_of(4);
-        let mut head = [0; 20];
+        let mut head = [0; JSON_OFFSET];
         let words = [MAGIC, VERSION, total as u32, json_len as u32, JSON];
         head.copy_from_slice(bytemuck::bytes_of(&words));
-        let mut middle = [b' '; 11];
+        let mut middle = [b' '; MIDDLE_BYTES];
         let mut split = json_len - json.len();
         if size != 0 {
-            middle[split..split + 8].copy_from_slice(bytemuck::bytes_of(&[bin_len as u32, BIN]));
-            split += 8;
+            middle[split..split + CHUNK_HEADER].copy_from_slice(bytemuck::bytes_of(&[bin_len as u32, BIN]));
+            split += CHUNK_HEADER;
         }
         Ok(Self { head, json: json.as_bytes(), middle, split, bin, padding: bin_len - size, total })
     }
@@ -82,7 +92,7 @@ impl<'a> Frame<'a> {
     /// Total file length in bytes, including all headers and padding.
     pub fn byte_length(&self) -> usize { self.total }
 
-    fn suffix(&self) -> &[u8] { &[0; 3][..self.padding] }
+    fn suffix(&self) -> &[u8] { &[0; MAX_PADDING][..self.padding] }
 
     /// The complete file in byte order. Some slices can be empty. No payload allocation or copy.
     pub fn slices(&self) -> [&[u8]; 5] {

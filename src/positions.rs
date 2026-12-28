@@ -3,6 +3,7 @@
 
 //! Checked rest-position editing. One mesh may contain several primitives.
 
+use crate::format::{FLOAT, F32_VEC3_BYTES};
 use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
 use crate::{Parsed, ReadError, accessor::{laid, number, byte_field}};
@@ -21,9 +22,9 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
         Reverse((s.bytes.start, i, 0, s.stride, s.count))).collect();
     std::iter::from_fn(move || {
         let Reverse((start, i, first, stride, count)) = pending.pop()?;
-        let end = if stride == 12 { count } else { first + 1 };
+        let end = if stride == F32_VEC3_BYTES { count } else { first + 1 };
         if end < count { pending.push(Reverse((start + stride, i, end, stride, count))); }
-        Some((start..start + (end - first) * 12, i, first..end))
+        Some((start..start + (end - first) * F32_VEC3_BYTES, i, first..end))
     })
 }
 
@@ -44,13 +45,13 @@ fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
 impl Span {
     fn resolve(doc: &Value, bin: usize, accessor: usize) -> Result<Self> {
         let a = &doc["accessors"][accessor];
-        if a["componentType"] != 5126 || a["type"] != "VEC3" || a.get("sparse").is_some()
+        if a["componentType"] != FLOAT || a["type"] != "VEC3" || a.get("sparse").is_some()
             || a.get("normalized").is_some_and(|x| x != false) {
             return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
         }
         let count = number(&a["count"], "vertex count")?;
         let view = number(&a["bufferView"], "position view")?;
-        let (bytes, stride) = laid(doc, bin, view, byte_field(a, "byteOffset")?, count, 12)?;
+        let (bytes, stride) = laid(doc, bin, view, byte_field(a, "byteOffset")?, count, F32_VEC3_BYTES)?;
         if count == 0 || !bytes.start.is_multiple_of(4) || !stride.is_multiple_of(4) {
             return Err(ReadError::Malformed("empty or misaligned positions".into()));
         }
@@ -78,7 +79,7 @@ pub fn bounds(points: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3])> {
 pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Accessor<'a>>) -> Result<Vec<[f32; 3]>> {
     let checked = |i| {
         let a = get(i)?;
-        if !a.has_base() || a.is_sparse() || a.component_type() != 5126 || a.width() != 3 {
+        if !a.has_base() || a.is_sparse() || a.component_type() != FLOAT || a.width() != 3 {
             return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
         }
         if !a.aligned || !a.stride().is_multiple_of(4) {
@@ -93,14 +94,14 @@ pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Acce
 
 fn collect(accessors: &[crate::Accessor<'_>]) -> Result<Vec<[f32; 3]>> {
     let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count()));
-    crate::budget(total, 12, accessors[0].limit)?;
+    crate::budget(total, F32_VEC3_BYTES, accessors[0].limit)?;
 
     let mut out: Vec<[f32;3]> = Vec::with_capacity(total);
     for a in accessors {
-        if a.stride() == 12 && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(a.bytes) {
+        if a.stride() == F32_VEC3_BYTES && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(a.bytes) {
             out.extend_from_slice(rows);
         } else {
-            out.extend(a.bytes.chunks(a.stride()).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..12])));
+            out.extend(a.bytes.chunks(a.stride()).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..F32_VEC3_BYTES])));
         }
     }
     if out.iter().flatten().fold(false, |bad,v| bad | !v.is_finite()) {
@@ -135,7 +136,7 @@ impl<'a> Parsed<'a> {
     fn checked_spans(&self, mesh:usize) -> Result<Vec<Span>> {
         editable(&self.document, Some(mesh))?;
         let spans = self.position_spans(mesh)?;
-        for s in &spans { s.exclusive(12, "position", &self.document, self.bin().len())?; }
+        for s in &spans { s.exclusive(F32_VEC3_BYTES, "position", &self.document, self.bin().len())?; }
         Ok(spans)
     }
 
@@ -153,9 +154,9 @@ impl<'a> Parsed<'a> {
         let mut b = Cursor::new(edit.bin().runs());
         if let [s] = spans.as_slice()
             && let (Some(x),Some(y)) = (self.bin().at(s.bytes.clone()),edit.bin().at(s.bytes.clone())) {
-            let gaps = s.stride - 12;
+            let gaps = s.stride - F32_VEC3_BYTES;
             if !a.equal(&mut b, 0..s.bytes.start)
-                || (gaps != 0 && x[12..].chunks_exact(s.stride).zip(y[12..].chunks_exact(s.stride))
+                || (gaps != 0 && x[F32_VEC3_BYTES..].chunks_exact(s.stride).zip(y[F32_VEC3_BYTES..].chunks_exact(s.stride))
                     .any(|(x,y)| x[..gaps]!=y[..gaps]))
                 || !a.equal(&mut b,s.bytes.end..self.bin().len()) {return Err(changed());}
             return Ok(());
@@ -185,7 +186,7 @@ impl<'a> Parsed<'a> {
             let mut max = high;
             let mut invalid = false;
             for (i, (record, p)) in bytes.chunks(s.stride).zip(replacement).enumerate() {
-                let v = bytemuck::pod_read_unaligned::<[f32; 3]>(&record[..12]);
+                let v = bytemuck::pod_read_unaligned::<[f32; 3]>(&record[..F32_VEC3_BYTES]);
                 if v.map(f32::to_bits) != p.map(f32::to_bits) {
                     first = first.min(i);
                     last = i + 1;
@@ -206,7 +207,7 @@ impl<'a> Parsed<'a> {
                 a["min"] = json!(min);
                 a["max"] = json!(max);
             }
-            s.bytes.end = s.bytes.start + (last - 1) * s.stride + 12;
+            s.bytes.end = s.bytes.start + (last - 1) * s.stride + F32_VEC3_BYTES;
             s.bytes.start += first * s.stride;
             s.count = last - first;
             edits.push((s, &replacement[first..last]));
@@ -220,11 +221,11 @@ impl<'a> Parsed<'a> {
     pub fn with_positions(mut self, mesh: usize, points: &[[f32; 3]]) -> Result<Self> {
         for (s, replacement) in self.prepare(mesh, points)? {
             let bytes = &mut self.bin.to_mut()[s.bytes];
-            if s.stride == 12 {
+            if s.stride == F32_VEC3_BYTES {
                 bytes.copy_from_slice(bytemuck::cast_slice(replacement));
             } else {
                 for (record, point) in bytes.chunks_mut(s.stride).zip(replacement) {
-                    record[..12].copy_from_slice(bytemuck::bytes_of(point));
+                    record[..F32_VEC3_BYTES].copy_from_slice(bytemuck::bytes_of(point));
                 }
             }
         }
@@ -311,7 +312,7 @@ fn write_edits(out: &mut impl Write, source: crate::Chunk<'_>, edits: &Edits<'_>
                 n += 1;
             }
             out.write_all(&run[at..start-base])?;
-            if n == 1 && (span.stride == 12 || span.count == 1) {
+            if n == 1 && (span.stride == F32_VEC3_BYTES || span.count == 1) {
                 out.write_all(bytemuck::cast_slice(points))?;
             } else {
                 write_strided(out, run, base, &rest[..n], start..end, &mut scratch)?;
@@ -339,7 +340,7 @@ fn write_strided(out: &mut impl Write, source: &[u8], base: usize, edits: &[(Spa
         for (s, _) in edits {
             if s.bytes.start < end && end < s.bytes.end {
                 let tail = (end - s.bytes.start) % stride;
-                if tail < 12 { end -= tail; }
+                if tail < F32_VEC3_BYTES { end -= tail; }
             }
         }
         scratch.clear();
@@ -350,7 +351,7 @@ fn write_strided(out: &mut impl Write, source: &[u8], base: usize, edits: &[(Spa
             let offset = s.bytes.start + first * stride - start;
             if offset >= scratch.len() { continue; }
             for (row, p) in scratch[offset..].chunks_mut(stride).zip(&points[first..]) {
-                row[..12].copy_from_slice(bytemuck::bytes_of(p));
+                row[..F32_VEC3_BYTES].copy_from_slice(bytemuck::bytes_of(p));
             }
         }
         out.write_all(scratch)?;

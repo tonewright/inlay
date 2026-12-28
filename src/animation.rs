@@ -3,6 +3,7 @@
 
 //! Check animation references and sample times. The caller evaluates interpolation.
 
+use crate::format::FLOAT;
 use crate::{Parsed, ReadError, invalid, scene::{array,index}};
 
 /// A checked channel with accessor indices and a node target.
@@ -64,7 +65,7 @@ impl Parsed<'_> {
                     if id != input { stream.check_finite()?; }
                 }
             }
-            if doc["accessors"][input]["type"]!="SCALAR" || doc["accessors"][input]["componentType"]!=5126
+            if doc["accessors"][input]["type"]!="SCALAR" || doc["accessors"][input]["componentType"]!=FLOAT
                 || ["min","max"].iter().any(|&k| doc["accessors"][input][k].as_array()
                     .is_none_or(|v| v.len() != 1 || !v[0].is_number())) { return Err(bad()); }
             if checks.timed.insert(input) {

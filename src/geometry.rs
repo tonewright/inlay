@@ -3,10 +3,14 @@
 
 //! Read mesh attributes, triangle indices and skin influences.
 
+use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_MAT4_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, mode};
 use crate::{Accessor, Parsed, ReadError, DEFAULT_DECODE_BYTES, budget, invalid};
 use crate::accessor::number;
 
 type Result<T> = std::result::Result<T, ReadError>;
+
+pub(crate) const XYZ_BLOCK_ROWS: usize = 512;
+pub(crate) const PAIR_BLOCK_ROWS: usize = 256;
 
 /// One four-lane JOINTS_n and WEIGHTS_n pair. Each joint indexes the selected skin's palette.
 #[derive(Debug, PartialEq)]
@@ -19,8 +23,8 @@ pub struct InfluenceSet {
 
 pub(crate) fn check_joints(j: &Accessor<'_>, w: &Accessor<'_>, count: usize) -> bool {
     j.width() == 4 && w.width() == 4 && j.count() == count && w.count() == count
-        && matches!(j.component_type(), 5121|5123) && !j.normalized()
-        && (w.component_type() == 5126 || (matches!(w.component_type(), 5121|5123) && w.normalized()))
+        && matches!(j.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && !j.normalized()
+        && (w.component_type() == FLOAT || (matches!(w.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && w.normalized()))
 }
 
 pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output: Option<&mut Vec<u32>>) -> Result<()> {
@@ -37,8 +41,12 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
 
 pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
-    let restart = match a.component_type() { 5121 => 255, 5123 => 65535, _ => u32::MAX };
-    // Restart is the maximum representable ID for this component width.
+    // glTF reserves the largest index of each component type for primitive restart.
+    let restart = match a.component_type() {
+        UNSIGNED_BYTE => u8::MAX as u32,
+        UNSIGNED_SHORT => u16::MAX as u32,
+        _ => u32::MAX,
+    };
     let limit = vertices.min(restart as usize) as u32;
     let mut ids = [0; 1024];
     for start in (0..a.count()).step_by(ids.len()) {
@@ -58,7 +66,7 @@ pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut vis
 pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: usize,
     path: &str, mut output: Option<&mut InfluenceSet>) -> Result<()> {
     if !check_joints(j, w, n) { return Err(invalid(path, "invalid joint or weight layout")); }
-    budget(n, 24, if output.is_some() { j.limit } else { DEFAULT_DECODE_BYTES })?;
+    budget(n, JOINTS_U16_BYTES + WEIGHTS_BYTES, if output.is_some() { j.limit } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output {
         out.joints.reserve_exact(n);
         out.weights.reserve_exact(n);
@@ -74,8 +82,8 @@ pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: 
 
 pub(crate) fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palette:usize, path:&str,
     mut visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
-    let mut ids = [[0; 4]; 256];
-    let mut weights = [[0.; 4]; 256];
+    let mut ids = [[0; 4]; PAIR_BLOCK_ROWS];
+    let mut weights = [[0.; 4]; PAIR_BLOCK_ROWS];
     for start in (0..n).step_by(ids.len()) {
         let end = start.saturating_add(ids.len()).min(n);
         let ids = &mut ids[..end - start];
@@ -122,7 +130,7 @@ impl Parsed<'_> {
     pub fn triangle_indices(&self, mesh: usize, primitive: usize) -> Result<Vec<u32>> {
         let p = &self.document["meshes"][mesh]["primitives"][primitive];
         let path = format!("/meshes/{mesh}/primitives/{primitive}");
-        if p.get("mode").is_some_and(|v| v != 4) {
+        if p.get("mode").is_some_and(|v| v != mode::TRIANGLES) {
             return Err(invalid(path, "expected TRIANGLES mode"));
         }
         let a = self.accessor(number(&p["indices"], "primitive indices")?)?;
@@ -151,7 +159,7 @@ impl Parsed<'_> {
         let p = &self.document["meshes"][mesh]["primitives"][primitive];
         let path = format!("/meshes/{mesh}/primitives/{primitive}/indices");
         let a = self.accessor(number(&p["indices"], "primitive indices")?)?;
-        if p.get("mode").is_some_and(|v| v!=4) || !a.count().is_multiple_of(3) {
+        if p.get("mode").is_some_and(|v| v != mode::TRIANGLES) || !a.count().is_multiple_of(3) {
             return Err(invalid(path,"expected complete triangles"));
         }
         self.check_work(a.count())?;
@@ -187,7 +195,7 @@ impl Parsed<'_> {
     pub fn visit_positions(&self, mesh:usize, primitive:usize,
         visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let a=self.attribute(mesh,primitive,"POSITION")?;
-        if a.component_type()!=5126 || a.width()!=3 {return Err(invalid("/POSITION","expected float VEC3"));}
+        if a.component_type()!=FLOAT || a.width()!=3 {return Err(invalid("/POSITION","expected float VEC3"));}
         self.check_work(a.count())?;
         a.position_blocks(visit)
     }
@@ -229,7 +237,7 @@ impl Parsed<'_> {
     pub fn morph_positions(&self, mesh: usize, primitive: usize, target: usize) -> Result<Accessor<'_>> {
         let attr = &self.document["meshes"][mesh]["primitives"][primitive]["targets"][target]["POSITION"];
         let a = self.accessor(number(attr, "target POSITION")?)?;
-        if a.count() != self.attribute(mesh, primitive, "POSITION")?.count() || a.component_type() != 5126 || a.width() != 3 {
+        if a.count() != self.attribute(mesh, primitive, "POSITION")?.count() || a.component_type() != FLOAT || a.width() != 3 {
             return Err(invalid(format!("/meshes/{mesh}/primitives/{primitive}/targets/{target}"), "invalid morph data"));
         }
         a.check_finite()?;
@@ -239,7 +247,7 @@ impl Parsed<'_> {
 
 impl Accessor<'_> {
     fn covers_joints(&self, n:usize) -> bool {
-        self.component_type()==5126 && self.width()==16 && self.count()>=n
+        self.component_type()==FLOAT && self.width()==16 && self.count()>=n
     }
 
     /// Decode the first matrix per joint. Rejects short, nonfinite or non-float MAT4 streams.
@@ -247,7 +255,7 @@ impl Accessor<'_> {
         if !self.covers_joints(joints) {
             return Err(invalid("/inverseBindMatrices","invalid bind matrices"));
         }
-        budget(joints,64,self.limit)?;
+        budget(joints,F32_MAT4_BYTES,self.limit)?;
         let mut values=vec![[0.;16];joints];
         self.floats(0..joints,&mut values)?;
         if !values.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/inverseBindMatrices","nonfinite matrix"));}
@@ -256,7 +264,7 @@ impl Accessor<'_> {
 
     pub(crate) fn position_blocks(&self,mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let a=self;
-        let mut rows=[[0.;3];512];
+        let mut rows=[[0.;3]; XYZ_BLOCK_ROWS];
         for start in (0..a.count()).step_by(rows.len()) {
             let end=start.saturating_add(rows.len()).min(a.count());
             let part=&mut rows[..end-start];

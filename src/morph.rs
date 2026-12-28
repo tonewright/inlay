@@ -3,6 +3,7 @@
 
 //! Append sparse position targets without changing existing accessor numbers.
 
+use crate::format::{FLOAT, F32_VEC3_BYTES};
 use serde_json::json;
 use crate::{Parsed, Bin, ReadError, invalid};
 
@@ -19,8 +20,8 @@ pub enum MorphIndices {
 impl MorphIndices {
     pub(crate) fn width(self, last: u32) -> u64 {
         match self {
-            Self::Compact if last <= 255 => 1,
-            Self::Compact if last <= 65535 => 2,
+            Self::Compact if last <= u8::MAX as u32 => 1,
+            Self::Compact if last <= u16::MAX as u32 => 2,
             _ => 4,
         }
     }
@@ -88,7 +89,7 @@ impl Parsed<'_> {
             return Err(ReadError::Unsupported("morph remapping for animations, node weights or extensions".into()));
         }
         let position = self.attribute(mesh, 0, "POSITION")?;
-        if position.component_type() != 5126 || position.width() != 3 {
+        if position.component_type() != FLOAT || position.width() != 3 {
             return Err(problem("expected float32 VEC3 positions"));
         }
         let count = position.count();
@@ -124,13 +125,13 @@ impl Parsed<'_> {
         let view = doc["bufferViews"].as_array().ok_or_else(|| problem("missing views"))?.len();
         let accessor = doc["accessors"].as_array().ok_or_else(|| problem("missing accessors"))?.len();
         if !doc["buffers"].as_array().is_some_and(|b| b.len() == 1 && b[0].is_object() && b[0].get("uri").is_none())
-            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| n > start as u64 || start as u64 - n > 3)
+            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| !crate::glb::matches_bin_length(n, start))
             || !start.is_multiple_of(4) {
             return Err(problem("expected one aligned embedded buffer with room for morph data"));
         }
         let width = encoding.width(moved.last().unwrap().0);
         let size = (moved.len() as u64 * width + 3) & !3;
-        if start as u64 + size + 12 * moved.len() as u64 > u32::MAX as u64 { return Err(problem("morph too large")); }
+        if start as u64 + size + F32_VEC3_BYTES as u64 * moved.len() as u64 > u32::MAX as u64 { return Err(problem("morph too large")); }
         let mut part = Bin::default();
         let computed = part.encode_morph(count, moved, encoding)?;
         let (min,max) = limits.unwrap_or(computed);
