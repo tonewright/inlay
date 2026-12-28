@@ -57,7 +57,7 @@ pub struct Bin<'a> {
     words: Vec<u32>,
     done: Vec<Piece<'a>>,
     before: usize,
-    attached: Vec<bool>,
+    pub(crate) attached: Vec<bool>,
     pub(crate) omitted_view_extensions: bool,
     /// Buffer view records in output order.
     pub(crate) views: Vec<Value>,
@@ -194,24 +194,9 @@ impl<'a> Bin<'a> {
     /// Only the core view layout is copied. [Self::append_mesh] refuses an incoming
     /// part that lost view extensions during this operation.
     pub fn copied_view(&mut self, document: &Value, bytes: impl Into<Chunk<'a>>, at: usize) -> Option<usize> {
-        let view = document["bufferViews"].get(at)?;
-        let start = crate::accessor::byte_field(view, "byteOffset").ok()?;
-        let length = usize::try_from(view["byteLength"].as_u64()?).ok()?;
-        if view["buffer"] != 0 || view.get("target").is_some_and(|v| v != ARRAY_BUFFER && v != ELEMENT_ARRAY_BUFFER) {
-            return None;
-        }
-        if let Some(stride) = view.get("byteStride") {
-            let stride = usize::try_from(stride.as_u64()?).ok()?;
-            if !crate::layout::valid_stride(stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
-                return None;
-            }
-        }
-        let end = start.checked_add(length)?;
-        if let Some(buffers) = document.get("buffers") {
-            let buffer = buffers.as_array()?.first()?;
-            if buffer.get("uri").is_some() || end as u64 > buffer["byteLength"].as_u64()? { return None; }
-        }
-        let made = self.raw(bytes.into().at(start..end)?).ok()?;
+        let data = view_data(document, bytes.into(), at)?;
+        let view = &document["bufferViews"][at];
+        let made = self.raw(data).ok()?;
         self.omitted_view_extensions |= view.get("extensions").is_some();
         for key in ["byteStride", "target"] {
             if let Some(v) = view.get(key) { self.views[made][key] = v.clone(); }
@@ -494,3 +479,24 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
 }
 
 pub use crate::mesh::rebase;
+
+pub(crate) fn view_data<'a>(document: &Value, bytes: Chunk<'a>, at: usize) -> Option<&'a [u8]> {
+    let view = document["bufferViews"].get(at)?;
+    let start = crate::accessor::byte_field(view, "byteOffset").ok()?;
+    let length = usize::try_from(view["byteLength"].as_u64()?).ok()?;
+    if view["buffer"] != 0 || view.get("target").is_some_and(|v| v != ARRAY_BUFFER && v != ELEMENT_ARRAY_BUFFER) {
+        return None;
+    }
+    if let Some(stride) = view.get("byteStride") {
+        let stride = usize::try_from(stride.as_u64()?).ok()?;
+        if !crate::layout::valid_stride(stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
+            return None;
+        }
+    }
+    let end = start.checked_add(length)?;
+    if let Some(buffers) = document.get("buffers") {
+        let buffer = buffers.as_array()?.first()?;
+        if buffer.get("uri").is_some() || end as u64 > buffer["byteLength"].as_u64()? { return None; }
+    }
+    bytes.at(start..end).filter(|v| !v.is_empty())
+}

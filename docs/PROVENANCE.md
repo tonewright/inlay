@@ -1,6 +1,6 @@
 # Source credits
 
-**Source record · 2026-12-26.** Inlay adapts Rust code and repository configuration from two Tonewright projects distributed under [GPL-3.0-or-later](../LICENSE). The source files retain their original copyright notices.
+**Source record · 2026-12-28.** Inlay adapts Rust code and repository configuration from two Tonewright projects distributed under [GPL-3.0-or-later](../LICENSE). The source files retain their original copyright notices.
 
 The tables identify the upstream revisions and the parts used in Inlay. These identifiers
 refer to upstream history. Building or testing Inlay does not require either source tree.
@@ -17,6 +17,7 @@ The original modules were under `crates/formats/gltf/src`.
 | `f75f7344ba1d2490f883537fcf4c82e09e1a70ff` | Row conversion and sampler access from `reframe.rs` and `played.rs`. |
 | `7beb39d9370d450e0c63218b507160778736da5e` | Samplers, inverse binds, morphs and storage tables in 0.8. |
 | `c06f30c32b35530fa82322230571513e02091671` | Segmented output and mesh assembly in 0.9. |
+| `df36c15e7fcdd8140c4a5896d3f670f0e32ecf76` | Mesh copying, per-instance counts and named morph slot selection in 0.10. |
 
 ## Geometry editing
 

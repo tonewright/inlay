@@ -3,7 +3,8 @@
 
 //! Append sparse position targets without changing existing accessor numbers.
 
-use crate::format::{FLOAT, F32_VEC3_BYTES};
+use crate::format::FLOAT;
+use std::collections::HashSet;
 use serde_json::json;
 use crate::{Parsed, Bin, ReadError, invalid};
 
@@ -42,25 +43,36 @@ impl Parsed<'_> {
     /// signed zeros in their original order so the default dense encoding stays byte-identical.
     pub fn append_position_rows(&mut self, mesh: usize, name: &str, weight: f32,
         deltas: impl ExactSizeIterator<Item = [f32; 3]>) -> Result<usize, ReadError> {
-        let (count, targets) = self.morph_shape(mesh, name, weight)?;
-        let wrong_count = || invalid("/meshes", "wrong morph vertex count");
-        if count != deltas.len() || count == 0 || count > u32::MAX as usize { return Err(wrong_count()); }
-        let mut moved = Vec::new();
-        let mut low = [f32::INFINITY; 3];
-        let mut high = [f32::NEG_INFINITY; 3];
-        let mut seen = 0;
-        for delta in deltas {
-            if seen >= count { return Err(wrong_count()); }
-            for k in 0..3 {
-                if !delta[k].is_finite() { return Err(invalid("/sparse", "nonfinite delta")); }
-                low[k] = low[k].min(delta[k]);
-                high[k] = high[k].max(delta[k]);
-            }
-            if delta != [0.; 3] { moved.push((seen as u32, delta)); }
-            seen += 1;
+        let (count, mut names) = self.morph_shape(mesh)?;
+        let mut batch = Batch { targets: names.len(), start: self.bin().len(), ..Batch::default() };
+        check_name(&mut names, name, weight)?;
+        batch.rows(count, name, weight, deltas)?;
+        let moved = batch.counts[0];
+        self.commit_morphs(mesh, batch)?;
+        Ok(moved)
+    }
+
+    /// Append several named targets in order, scanning existing storage once.
+    /// Each tuple supplies a name, weight and one displacement per vertex.
+    /// Return the number of moved vertices per input. Skip empty targets.
+    /// The restrictions of [Self::append_position_rows] apply to the entire batch.
+    /// Any error leaves JSON and BIN unchanged.
+    ///
+    /// ```
+    /// # fn add(file: &mut inlay::Parsed<'_>) -> Result<(), inlay::ReadError> {
+    /// let rows = [[0.; 3], [0., 0.1, 0.], [0.; 3]];
+    /// file.append_position_batch(0, [("lift", 0., rows.into_iter())])?;
+    /// # Ok(()) }
+    /// ```
+    pub fn append_position_batch<'n, I: ExactSizeIterator<Item = [f32; 3]>>(&mut self, mesh: usize,
+        inputs: impl IntoIterator<Item = (&'n str, f32, I)>) -> Result<Vec<usize>, ReadError> {
+        let (count, mut names) = self.morph_shape(mesh)?;
+        let mut batch = Batch { targets: names.len(), start: self.bin().len(), ..Batch::default() };
+        for (name, weight, rows) in inputs {
+            check_name(&mut names, name, weight)?;
+            batch.rows(count, name, weight, rows)?;
         }
-        if seen != count { return Err(wrong_count()); }
-        self.append_rows((mesh,count,targets),name,weight,&moved,MorphIndices::U32,Some((low,high)))
+        self.commit_morphs(mesh, batch)
     }
 
     /// Append ordered, unique, nonzero vertex deltas without a dense temporary.
@@ -68,16 +80,37 @@ impl Parsed<'_> {
     /// The same edit restrictions as [Self::append_position_morph] apply.
     pub fn append_sparse_morph(&mut self, mesh:usize, name:&str, weight:f32,
         moved:&[(u32,[f32;3])], encoding:MorphIndices) -> Result<usize,ReadError> {
-        if moved.iter().any(|(_,v)| *v==[0.;3]) {return Err(invalid("/sparse","expected nonzero displacement"));}
-        let (count, targets) = self.morph_shape(mesh, name, weight)?;
-        self.append_rows((mesh,count,targets),name,weight,moved,encoding,None)
+        self.append_sparse_morphs(mesh, [(name, weight, moved)], encoding)?;
+        Ok(moved.len())
     }
 
-    fn morph_shape(&self, mesh: usize, name: &str, weight: f32) -> Result<(usize, usize), ReadError> {
+    /// Append sparse targets atomically. Each tuple contains a name, default weight
+    /// and sorted nonzero deltas. Return one moved count per input, skipping empty
+    /// targets in the document. Errors from [Self::append_sparse_morph] apply.
+    ///
+    /// ```
+    /// # fn add(file: &mut inlay::Parsed<'_>) -> Result<(), inlay::ReadError> {
+    /// let rows = [(0, [0.1, 0., 0.])];
+    /// file.append_sparse_morphs(0, [("lift", 0., &rows[..])], inlay::MorphIndices::Compact)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn append_sparse_morphs<'n>(&mut self, mesh: usize,
+        inputs: impl IntoIterator<Item = (&'n str, f32, &'n [(u32, [f32; 3])])>,
+        encoding: MorphIndices) -> Result<Vec<usize>, ReadError> {
+        let (count, mut names) = self.morph_shape(mesh)?;
+        let mut batch = Batch { targets: names.len(), start: self.bin().len(), ..Batch::default() };
+        for (name, weight, moved) in inputs {
+            check_name(&mut names, name, weight)?;
+            if moved.iter().any(|(_,v)| *v==[0.;3]) {return Err(invalid("/sparse","expected nonzero displacement"));}
+            batch.push(count, name, weight, moved, encoding, None)?;
+        }
+        self.commit_morphs(mesh, batch)
+    }
+
+    fn morph_shape(&self, mesh: usize) -> Result<(usize, HashSet<&str>), ReadError> {
         let doc = self.document();
         let m = &doc["meshes"][mesh];
         let problem = |s: &str| invalid(format!("/meshes/{mesh}"), s);
-        if name.trim().is_empty() || !weight.is_finite() { return Err(problem("expected a name and a finite weight")); }
         if m["primitives"].as_array().is_none_or(|p| p.len() != 1) {
             return Err(problem("expected a single primitive"));
         }
@@ -106,21 +139,23 @@ impl Parsed<'_> {
             }
         }
         let names = self.target_names(mesh)?.unwrap_or_default();
-        if names.len() != targets || names.contains(&name) || m.get("extras").is_some_and(|e| !e.is_object()) {
+        if names.len() != targets || m.get("extras").is_some_and(|e| !e.is_object()) {
             return Err(problem("missing target names, invalid extras or duplicate key"));
         }
         if let Some(w) = m.get("weights") && !w.as_array().is_some_and(|w| w.len() == targets &&
             w.iter().all(|v| v.as_f64().is_some_and(|x|(x as f32).is_finite()))) {
             return Err(problem("invalid morph weights"));
         }
-        Ok((count, targets))
+        let names: HashSet<_> = names.into_iter().collect();
+        if names.len() != targets { return Err(problem("duplicate target names")); }
+        Ok((count, names))
     }
 
-    fn append_rows(&mut self, (mesh,count,targets):(usize,usize,usize), name:&str, weight:f32, moved:&[(u32,[f32;3])],
-        encoding:MorphIndices, limits:Option<([f32;3],[f32;3])>) -> Result<usize,ReadError> {
+    fn commit_morphs(&mut self, mesh:usize, batch: Batch<'_>) -> Result<Vec<usize>, ReadError> {
+        let Batch { mut part, entries, counts, targets, .. } = batch;
+        if entries.is_empty() { return Ok(counts); }
         let doc = self.document();
         let problem = |s: &str| invalid(format!("/meshes/{mesh}"), s);
-        if moved.is_empty() { return Ok(0); }
         let start = self.bin().len();
         let view = doc["bufferViews"].as_array().ok_or_else(|| problem("missing views"))?.len();
         let accessor = doc["accessors"].as_array().ok_or_else(|| problem("missing accessors"))?.len();
@@ -129,34 +164,89 @@ impl Parsed<'_> {
             || !start.is_multiple_of(4) {
             return Err(problem("expected one aligned embedded buffer with room for morph data"));
         }
-        let width = encoding.width(moved.last().unwrap().0);
-        let size = (moved.len() as u64 * width + 3) & !3;
-        if start as u64 + size + F32_VEC3_BYTES as u64 * moved.len() as u64 > u32::MAX as u64 { return Err(problem("morph too large")); }
-        let mut part = Bin::default();
-        let computed = part.encode_morph(count, moved, encoding)?;
-        let (min,max) = limits.unwrap_or(computed);
-        let mut a = part.accessors.pop().expect("one newly built accessor");
-        a["sparse"]["indices"]["bufferView"] = json!(view);
-        a["sparse"]["values"]["bufferView"] = json!(view+1);
-        a["min"] = json!(min);
-        a["max"] = json!(max);
+        crate::glb::length(0, start.saturating_add(part.byte_length())).map_err(|_| problem("morph too large"))?;
+        for (i, a) in part.accessors.iter_mut().enumerate() {
+            a["sparse"]["indices"]["bufferView"] = json!(view + 2*i);
+            a["sparse"]["values"]["bufferView"] = json!(view + 2*i + 1);
+        }
         for v in &mut part.views {
             v["byteOffset"] = json!(start + v["byteOffset"].as_u64().unwrap() as usize);
         }
         let views = std::mem::take(&mut part.views);
+        let accessors = std::mem::take(&mut part.accessors);
         self.bin.append(part.into_pieces());
         let length = self.bin().len();
         let doc = self.document_mut();
         doc["buffers"][0]["byteLength"] = json!(length);
         doc["bufferViews"].as_array_mut().unwrap().extend(views);
-        doc["accessors"].as_array_mut().unwrap().push(a);
+        doc["accessors"].as_array_mut().unwrap().extend(accessors);
         let m = &mut doc["meshes"][mesh];
         if m["primitives"][0].get("targets").is_none() { m["primitives"][0]["targets"] = json!([]); }
         if m.get("weights").is_none() { m["weights"] = json!(vec![0.0; targets]); }
         if m["extras"].get("targetNames").is_none() { m["extras"]["targetNames"] = json!([]); }
-        m["primitives"][0]["targets"].as_array_mut().unwrap().push(json!({"POSITION": accessor }));
-        m["weights"].as_array_mut().unwrap().push(json!(weight));
-        m["extras"]["targetNames"].as_array_mut().unwrap().push(json!(name));
-        Ok(moved.len())
+        for (i, (name, weight)) in entries.into_iter().enumerate() {
+            m["primitives"][0]["targets"].as_array_mut().unwrap().push(json!({"POSITION": accessor + i }));
+            m["weights"].as_array_mut().unwrap().push(json!(weight));
+            m["extras"]["targetNames"].as_array_mut().unwrap().push(json!(name));
+        }
+        Ok(counts)
+    }
+}
+
+fn check_name<'a>(names: &mut HashSet<&'a str>, name: &'a str, weight: f32) -> Result<(), ReadError> {
+    if name.trim().is_empty() || !weight.is_finite() || !names.insert(name) {
+        return Err(invalid("/meshes", "expected unique target name and finite weight"));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Batch<'n> {
+    part: Bin<'static>,
+    targets: usize,
+    start: usize,
+    entries: Vec<(&'n str, f32)>,
+    counts: Vec<usize>,
+}
+
+impl<'n> Batch<'n> {
+    fn push(&mut self, count: usize, name: &'n str, weight: f32, moved: &[(u32,[f32;3])],
+        encoding: MorphIndices, limits: Option<([f32;3],[f32;3])>) -> Result<(),ReadError> {
+        self.counts.push(moved.len());
+        if moved.is_empty() { return Ok(()); }
+        let width = encoding.width(moved.last().unwrap().0) as usize;
+        let indices = moved.len().saturating_mul(width).saturating_add(3) & !3;
+        let end = self.start.saturating_add(self.part.byte_length()).saturating_add(indices)
+            .saturating_add(moved.len().saturating_mul(crate::format::F32_VEC3_BYTES));
+        crate::glb::length(0, end).map_err(|_| invalid("/buffers", "morph too large"))?;
+        let computed = self.part.encode_morph(count, moved, encoding)?;
+        let (min,max) = limits.unwrap_or(computed);
+        let a = self.part.accessors.last_mut().expect("newly encoded target");
+        a["min"] = json!(min);
+        a["max"] = json!(max);
+        self.entries.push((name, weight));
+        Ok(())
+    }
+
+    fn rows(&mut self, count: usize, name: &'n str, weight: f32,
+        deltas: impl ExactSizeIterator<Item = [f32; 3]>) -> Result<(), ReadError> {
+        let wrong_count = || invalid("/meshes", "wrong morph vertex count");
+        if count != deltas.len() || count == 0 || count > u32::MAX as usize { return Err(wrong_count()); }
+        let mut moved = Vec::new();
+        let mut low = [f32::INFINITY; 3];
+        let mut high = [f32::NEG_INFINITY; 3];
+        let mut seen = 0;
+        for delta in deltas {
+            if seen >= count { return Err(wrong_count()); }
+            for k in 0..3 {
+                if !delta[k].is_finite() { return Err(invalid("/sparse", "nonfinite delta")); }
+                low[k] = low[k].min(delta[k]);
+                high[k] = high[k].max(delta[k]);
+            }
+            if delta != [0.; 3] { moved.push((seen as u32, delta)); }
+            seen += 1;
+        }
+        if seen != count { return Err(wrong_count()); }
+        self.push(count, name, weight, &moved, MorphIndices::U32, Some((low,high)))
     }
 }

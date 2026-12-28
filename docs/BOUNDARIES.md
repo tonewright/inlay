@@ -1,6 +1,6 @@
 # What Inlay checks
 
-**Inlay 0.9 · 2026-12-26.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
+**Inlay 0.10 · 2026-12-28.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
 | Task | Inlay | Your application |
 | --- | --- | --- |
@@ -10,6 +10,9 @@
 | Read custom attributes | Decodes a named stream and preserves repeated IDs | Defines the semantic and maps IDs across topology changes |
 | Edit a skin | Checks palette slots, storage widths and individual weights | Chooses joints, influence counts, normalization and sum tolerances |
 | Read animations | Resolves selected tracks, keys and cubic tangents | Evaluates interpolation and applies transforms |
+| Remap morphs | Keeps primitive targets, names and instance weights aligned | Selects the order and names, handles animated weights |
+| Copy a mesh | Checks references and borrows shared views | Remaps scene links, materials and application metadata |
+| Estimate decoded size | Counts vertices, corners, attributes and targets per instance | Sets row costs, caps work and chooses a memory limit |
 | Write output | Emits headers, JSON, BIN data and padding | Flushes the writer, handles partial writes and replaces files |
 
 ## Before editing

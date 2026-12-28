@@ -1,6 +1,15 @@
 # Changelog
 
-**Release history · 2026-12-26.** Changes to the Git version of Inlay.
+**Release history · 2026-12-28.** Changes to the Git version of Inlay.
+
+## 0.10.0
+
+- Check storage once per multi-primitive position edit or multi-set skin edit.
+- Preflight a mesh with `Parsed::mesh_copy`. Borrow its binary views and copy shared accessors once.
+- Append dense or sparse targets in a single transaction. Remap named morphs across meshes, including every node weight override. Unsupported animated slot changes fail before mutation.
+- Visit accessor roles and count geometry once per referencing node. Applications choose their own import budgets.
+
+Existing entry points remain available. Edit checks now reject malformed core references and duplicate existing target names. See [validation](docs/VALIDATION.md) and [mesh copying](docs/FINISHED.md#copy-a-mesh).
 
 ## 0.9.0
 

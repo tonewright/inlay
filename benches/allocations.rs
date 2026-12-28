@@ -5,6 +5,8 @@
 use std::hint::black_box;
 use inlay::{GeometryReader, Metadata, Parsed};
 mod fixtures;
+#[path="fixtures/parts.rs"]
+mod parts;
 
 fn measure<T>(name: &str, f: impl Fn() -> T) -> u64 {
     drop(black_box(f()));
@@ -17,6 +19,15 @@ fn report(name: &str, m: allocation_counter::AllocationInfo) -> u64 {
 }
 
 fn main() {
+    for segmented in [false,true] {
+        let model = parts::model(400, segmented);
+        let p = model.parsed();
+        println!("400 primitives, segmented = {segmented}");
+        measure("preflight", || p.check_position_edit(0).unwrap());
+        let peak = measure("plan mesh", || p.mesh_copy(0).unwrap());
+        measure("copy mesh", || p.mesh_copy(0).unwrap().into_parts().unwrap());
+        assert!(peak < p.bin().len() as u64);
+    }
     let file = fixtures::skin(60_000);
     let parsed = Parsed::validated(&file).unwrap();
     let mut rows = parsed.influence_set(0,0,0,2).unwrap();

@@ -10,13 +10,18 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 baselines = {
+    "0.9": "05f46b83b795e43fb2304b04c23da5db86e9c835",
     "0.8": "b55320047f39bf8844a760d6f5078b73ea56d224",
     "0.6": "9a1f0a881d5a6bddeff3d2c4b1ebcb3cf5d8f5f6",
     "0.7": "b103b10edfb7d1c92b6aadd5dbd58f7958fa5f59",
 }
 args = argparse.ArgumentParser(description=__doc__)
 args.add_argument("--runs", type=int, default=3)
-runs = args.parse_args().runs
+args.add_argument("--baseline", choices=baselines)
+options = args.parse_args()
+runs = options.runs
+if options.baseline:
+    baselines = {options.baseline: baselines[options.baseline]}
 if runs < 1:
     args.error("runs must be positive")
 
@@ -38,6 +43,7 @@ with tempfile.TemporaryDirectory(dir=target) as scratch:
         project = work / f"compare-{version}"
         (project / "src").mkdir(parents=True)
         shutil.copy(root / "Cargo.lock", project)
+        shutil.copy(root / "benches/fixtures/parts.rs", project / "src/parts.rs")
         shutil.copy(root / "tools/history.rs", project / "src/main.rs")
         shutil.copy(root / "benches/fixtures/mod.rs", project / "src/fixtures.rs")
         (project / "Cargo.toml").write_text(f"""

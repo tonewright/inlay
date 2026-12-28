@@ -32,6 +32,18 @@ fuzz_target!(|bytes: &[u8]| {
             }
         }
     }
+    let _ = inlay::accessor_uses(p.document(), |_,_| Ok(()));
+    let _ = inlay::instance_counts(p.document(), |_| Ok(()));
+    if let Ok(plan) = p.mesh_copy(0) {
+        let len = plan.byte_length();
+        let (mut mesh, part) = plan.into_parts().unwrap();
+        assert_eq!(part.byte_length(), len);
+        inlay::Bin::default().append_mesh(&mut mesh, part).unwrap();
+    }
+    let mut edit = Parsed::of(bytes).unwrap();
+    if edit.remap_morph_targets(&[inlay::MorphRemap { mesh:0, keep:&[] }]).is_err() {
+        assert_eq!(edit.to_bytes().unwrap(), bytes);
+    }
     let Ok(geometry)=p.checked_geometry() else { return };
     if let Ok(list)=geometry.primitives(0) && let Some(p)=list.first()
         && let Some(a)=p.target(0,"POSITION") {

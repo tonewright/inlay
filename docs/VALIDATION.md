@@ -1,6 +1,6 @@
 # Validating and editing a GLB
 
-**Inlay 0.9 · 2026-12-26.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
+**Inlay 0.10 · 2026-12-28.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
 
 ## Choose a reader
 
@@ -80,7 +80,39 @@ Use `target_names` and `morph_positions` to read the result. For sparse data wit
 visits stored entries, which may themselves be zero. For mixed or dense data use `floats` with a reusable slice.
 The [runnable example](../examples/triangle.rs) builds a skinned model and writes all three stages.
 
+## Append several targets
+
+Use `append_position_batch` with an exact-size row iterator per name, or `append_sparse_morphs`
+with strictly increasing `(vertex, delta)` pairs. A sparse delta must be finite and nonzero.
+Names must be nonempty and unique. Both calls return moved counts in input order. A zero count
+adds no slot. The whole batch succeeds or the model stays unchanged.
+
+## Remap named targets
+
+Provide the original slot numbers in output order. This example keeps the second target,
+renames it and removes the other slots from mesh 0.
+
+```rust
+fn select(file: &mut inlay::Parsed<'_>) -> Result<(), inlay::ReadError> {
+    file.remap_morph_targets(&[inlay::MorphRemap { mesh: 0, keep: &[(1, "Lift")] }])
+}
+```
+
+Each mesh can appear once per call. The edit covers `extras.targetNames`, each primitive’s
+`targets`, mesh defaults and all instance weight overrides. An empty selection removes those
+fields. Unreferenced accessors and BIN data stay in place. The call checks slot alignment
+across the entire selection before mutation. It does not validate accessor data.
+
+A pure rename preserves weight animation. Reordering or removing slots fails on affected
+weight animation or unsupported extensions. Rebuild such tracks separately before editing.
+
 ## Handling large inputs
+
+Use `instance_counts` to apply your decoded byte budget once per primitive per node, including
+repeated mesh instances. Multiply the counts by your row sizes with checked arithmetic and
+return an error from the callback as soon as the budget runs out. The walk reads only metadata.
+An explicitly empty legacy index stream contributes zero corners. Validate geometry separately.
+
 
 ```rust
 use inlay::{Limits, Parsed, ReadError};
@@ -113,6 +145,11 @@ do not bound total memory. Limit file size and CPU time separately. Block valida
 existing safety ceiling of 256 MiB of equivalent dense work per index or skin stream.
 
 ## Edit rows in a batch
+
+`accessor_uses` reports each core reference with its attribute semantic, index mode, bind
+or animation role. Use it to decide which transformations apply. Resolve animation paths
+through the channel API before transforming sampler output.
+
 
 1. Set input and work limits with `Parsed::of_with_limits`.
 2. Run the [validation checks](#validation-scope) required for your data.

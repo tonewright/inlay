@@ -34,7 +34,6 @@ fn lane(file: &Parsed<'_>, index: &Value, n: usize, joint: bool) -> Result<(Span
         return Err(invalid("/accessors", "wrong skin attribute count or alignment"));
     }
     let span = Span { accessor, view, bytes, stride, count };
-    span.exclusive(size, "skin", file.document(), bin)?;
     Ok((span, size))
 }
 
@@ -108,10 +107,17 @@ impl Parsed<'_> {
             return Err(invalid("/attributes", "expected every JOINTS and WEIGHTS pair"));
         }
         let mut spans = Vec::with_capacity(sets.len());
+        let storage = (sets.len() > 1).then(|| crate::lane::Exclusive::new(doc, self.bin().len())).transpose()?;
+        let check = |span: &Span, width| match &storage {
+            Some(index) => index.check(span, width, "skin", doc),
+            None => span.exclusive(width, "skin", doc, self.bin().len()),
+        };
         for (i, set) in sets.iter().enumerate() {
             let at = |key| attrs.get(&format!("{key}_{i}")).ok_or_else(|| invalid("/attributes", "missing skin set"));
             let (j, width) = lane(self, at("JOINTS")?, n, true)?;
             let (w, _) = lane(self, at("WEIGHTS")?, n, false)?;
+            check(&j, width)?;
+            check(&w, WEIGHTS_BYTES)?;
             if set.joints.len() != n || set.weights.len() != n {
                 return Err(invalid("/attributes", "skin edit count differs from POSITION"));
             }
@@ -152,6 +158,7 @@ impl Parsed<'_> {
         let at=&doc["meshes"][mesh]["primitives"][primitive]["attributes"][&key];
         let count=self.attribute(mesh,primitive,"POSITION")?.count();
         let (span,width)=lane(self,at,count,true)?;
+        span.exclusive(width, "skin", self.document(), self.bin().len())?;
         if width==JOINTS_U16_BYTES {return Ok(false);}
         let start=self.bin().len();
         let bad=|| invalid("/buffers","expected aligned embedded storage for joints");

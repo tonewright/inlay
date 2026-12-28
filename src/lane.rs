@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 use serde_json::Value;
-use crate::{ReadError, accessor::{number, byte_field}};
+use crate::{ReadError, invalid, scene::array, accessor::{number, byte_field}};
 type Result<T> = std::result::Result<T, ReadError>;
 
 pub(crate) struct Span {
@@ -24,28 +24,124 @@ fn refers(v: &Value, id: usize) -> bool {
     v.as_u64() == Some(id as u64)
 }
 
-fn references(doc: &Value, id: usize) -> usize {
-    let count = |map: &Value| map.as_object().into_iter().flat_map(|m| m.values()).filter(|v| refers(v, id)).count();
-    let mut uses = 0;
-    for m in items(&doc["meshes"]) {
-        for p in items(&m["primitives"]) {
-            uses += count(&p["attributes"]) + usize::from(refers(&p["indices"], id));
-            uses += items(&p["targets"]).map(count).sum::<usize>();
-        }
+#[derive(Default)]
+pub(crate) struct View {
+    pub(crate) shared: bool,
+    image: bool,
+    first: Option<usize>,
+    other: Vec<usize>,
+    pub(crate) sparse: usize,
+}
+
+impl View {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.first.into_iter().chain(self.other.iter().copied())
     }
-    uses += items(&doc["skins"]).filter(|s| refers(&s["inverseBindMatrices"], id)).count();
-    for a in items(&doc["animations"]) {
-        for s in items(&a["samplers"]) {
-            uses += usize::from(refers(&s["input"], id)) + usize::from(refers(&s["output"], id));
+}
+
+pub(crate) struct Storage {
+    pub(crate) views: Vec<View>,
+    ranges: Vec<Prefix>,
+}
+
+struct Prefix {
+    start: usize,
+    end: usize,
+    id: usize,
+    second: usize,
+}
+
+impl Storage {
+    pub(crate) fn new(doc: &Value, bin: usize) -> Result<Self> {
+        let table = array(doc, "bufferViews")?;
+        let accessors = array(doc, "accessors")?;
+        let mut views: Vec<_> = (0..table.len()).map(|_| View::default()).collect();
+        let mut ranges = Vec::with_capacity(table.len());
+        for (i, v) in table.iter().enumerate() {
+            if v.get("extensions").is_some() { return Err(invalid("/bufferViews","extended storage")); }
+            let n = number(&v["byteLength"], "byteLength")?;
+            let (r, _) = crate::layout::span(doc, bin, i, 0, n)?;
+            ranges.push((r.start, r.end, i));
         }
+        ranges.sort_unstable();
+        let mut longest = (0, 0);
+        let mut second = 0;
+        // Keep both furthest ends in each prefix so a query can exclude its own view.
+        let ranges = ranges.into_iter().map(|(start, end, i)| {
+            if start < longest.0 {
+                views[i].shared = true;
+                views[longest.1].shared = true;
+            }
+            if end > longest.0 {
+                second = longest.0;
+                longest = (end, i);
+            } else {
+                second = second.max(end);
+            }
+            Prefix { start, end: longest.0, id: longest.1, second }
+        }).collect();
+        let view = |v:&Value| -> Result<usize> {
+            crate::scene::index(&v["bufferView"], table.len(), "/bufferViews")
+        };
+        for image in array(doc, "images")? {
+            if image.get("bufferView").is_some() { let v = &mut views[view(image)?]; v.image = true; v.shared = true; }
+        }
+        for (i, a) in accessors.iter().enumerate() {
+            if a.get("bufferView").is_some() {
+                let v = &mut views[view(a)?];
+                if v.first.is_none() { v.first = Some(i); } else { v.other.push(i); }
+            }
+            if let Some(s) = a.get("sparse") {
+                for k in ["indices","values"] { views[view(&s[k])?].sparse += 1; }
+            }
+        }
+        Ok(Self { views, ranges })
     }
-    uses
+
+    fn overlaps(&self, span: &Span) -> bool {
+        let n = self.ranges.partition_point(|r| r.start < span.bytes.end);
+        let Some(last) = self.ranges[..n].last() else { return false };
+        let other = if last.id == span.view { last.second } else { last.end };
+        other > span.bytes.start
+    }
+}
+
+pub(crate) struct Exclusive {
+    storage: Storage,
+    uses: Vec<u8>,
+}
+
+impl Exclusive {
+    pub(crate) fn new(doc: &Value, bin: usize) -> Result<Self> {
+        let mut uses = vec![0u8; array(doc, "accessors")?.len()];
+        crate::accessor_uses(doc, |id, _| {
+            uses[id] = uses[id].saturating_add(1);
+            Ok(())
+        })?;
+        Ok(Self { storage: Storage::new(doc, bin)?, uses })
+    }
+
+    pub(crate) fn check(&self, span: &Span, size: usize, subject: &str, doc: &Value) -> Result<()> {
+        let v = &self.storage.views[span.view];
+        if self.uses[span.accessor] != 1 || v.image || v.sparse != 0 || (v.shared && self.storage.overlaps(span)) {
+            return Err(ReadError::Unsupported(format!("shared {subject} storage")));
+        }
+        for id in v.rows() {
+            if id != span.accessor { span.disjoint(size, subject, doc, &doc["accessors"][id])?; }
+        }
+        Ok(())
+    }
 }
 
 impl Span {
     pub(crate) fn exclusive(&self, size: usize, subject: &str, doc: &Value, bin: usize) -> Result<()> {
         let alias = || ReadError::Unsupported(format!("shared {subject} storage"));
-        if references(doc, self.accessor) != 1 || items(&doc["images"]).any(|i| refers(&i["bufferView"], self.view)) {
+        let mut uses = 0usize;
+        crate::accessor_uses(doc, |id, _| {
+            uses += usize::from(id == self.accessor);
+            Ok(())
+        })?;
+        if uses != 1 || items(&doc["images"]).any(|i| refers(&i["bufferView"], self.view)) {
             return Err(alias());
         }
         for (i, v) in items(&doc["bufferViews"]).enumerate() {
@@ -59,15 +155,21 @@ impl Span {
                 return Err(alias());
             }
             if i == self.accessor || !refers(&a["bufferView"], self.view) { continue; }
-            // Disjoint lanes in a single interleaved record may share a view.
-            let view = &doc["bufferViews"][self.view];
-            if view.get("byteStride").is_none() { return Err(alias()); }
-            let pos = byte_field(&doc["accessors"][self.accessor], "byteOffset")? % self.stride;
-            let other = byte_field(a, "byteOffset")? % self.stride;
-            let width = crate::accessor::element_size(a)?;
-            if pos + size > self.stride || other + width > self.stride
-                || (other < pos + size && pos < other + width) { return Err(alias()); }
+            self.disjoint(size, subject, doc, a)?;
         }
+        Ok(())
+    }
+
+    fn disjoint(&self, size: usize, subject: &str, doc: &Value, a: &Value) -> Result<()> {
+        let alias = || ReadError::Unsupported(format!("shared {subject} storage"));
+        // Disjoint lanes in a single interleaved record may share a view.
+        let view = &doc["bufferViews"][self.view];
+        if view.get("byteStride").is_none() { return Err(alias()); }
+        let pos = byte_field(&doc["accessors"][self.accessor], "byteOffset")? % self.stride;
+        let other = byte_field(a, "byteOffset")? % self.stride;
+        let width = crate::accessor::element_size(a)?;
+        if pos + size > self.stride || other + width > self.stride
+            || (other < pos + size && pos < other + width) { return Err(alias()); }
         Ok(())
     }
 }

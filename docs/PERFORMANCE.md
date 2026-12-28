@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Inlay 0.9 · 2026-12-26.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
+**Inlay 0.10 · 2026-12-28.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
 
 ## Memory costs by operation
 
@@ -24,6 +24,9 @@
 | `influences_to_bytes` | Write one GLB and patch the destination. No editable BIN copy. |
 | `visit_indices`, `visit_positions`, `visit_influences` | Fixed-size blocks and metadata. The caller budgets any collected results. |
 | `append_position_rows`, `append_sparse_morph` | Stage nonzero rows from an iterator or supply a sorted slice directly. |
+| `append_sparse_morphs`, `append_position_batch` | Stage encoded data and names for one transaction. Dense input also keeps one target’s nonzero rows at a time. |
+| `mesh_copy` | Maps distinct accessor and view IDs. `into_parts` clones selected metadata and borrows view bytes. |
+| `check_position_edit` | A single span scans references directly. Multiple spans share a sorted view index and accessor counts for the edit. |
 | `append_position_morph` | Collects moved vertices and appends aligned pieces. Existing BIN data stays in place. |
 | `write_to` | Writes existing segments without joining them. A modified JSON tree requires a serialized string. |
 
@@ -33,6 +36,19 @@
 2. Compare median microseconds across 11 batches of at least 8 ms. The [harness](../benches/geometry.rs) checks output equality before timing. It uses 300 and 60,000 vertices with ten sparse targets and 12-byte or 32-byte records.
 3. Read throughput as logical MiB/s. Parsing uses JSON bytes, validation and edits use file bytes, dense reads use decoded bytes and moved-only reads use stored ID and delta bytes. Timings include output allocation and drop. File I/O is excluded.
 4. Record machine load, revision, toolchain and input sizes for comparisons. For a complete application, also measure peak working set and compare output bytes.
+
+## Measure many primitives and targets
+
+Run `cargo bench --locked --no-default-features --bench scaling`. The fixture splits
+60,000 vertices across 1 to 400 primitives in one mesh. For each size, it checks that
+one BIN piece and one piece per primitive yield identical GLBs. The last column times
+editing one primitive when each primitive belongs to a separate mesh.
+
+The morph test alternates seven individual and batch runs on the same prepared inputs
+after verifying exact GLB equality. Times exclude initial parsing and final serialization.
+Run `python tools/history.py --baseline 0.9 --runs 3` for paired version measurements.
+The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
+separately to measure peak heap.
 
 ## Compare with gltf-rs
 
@@ -91,7 +107,7 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7 and 0.8.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8 and 0.9.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same

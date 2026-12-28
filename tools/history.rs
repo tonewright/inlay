@@ -4,6 +4,7 @@
 //! Compare consumer builds on identical inputs.
 #[allow(dead_code)]
 mod fixtures;
+mod parts;
 use std::{hint::black_box,time::Instant};
 fn batch<T>(f: &mut impl FnMut() -> T) -> f64 {
     let start = Instant::now();
@@ -35,6 +36,19 @@ fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl F
 
 fn main() {
     println!("                             current         baseline       old/new");
+    for n in [1,100,400] {
+        let model = parts::model(n,true);
+        let mut bytes = Vec::new();
+        model.write_to(&mut bytes).unwrap();
+        let a = inlay::Parsed::of(&bytes).unwrap();
+        let b = oldinlay::Parsed::of(&bytes).unwrap();
+        let mut points = a.positions(0).unwrap();
+        points[0][0] = 0.5;
+        println!("60000 vertices, {n} primitives");
+        pair("preflight", || a.check_position_edit(0).unwrap(), || b.check_position_edit(0).unwrap());
+        pair("edit + output", || inlay::Parsed::of(&bytes).unwrap().positions_to_bytes(0,&points).unwrap(),
+            || oldinlay::Parsed::of(&bytes).unwrap().positions_to_bytes(0,&points).unwrap());
+    }
     for (n,stride) in [(300,3),(60000,3),(60000,8)] {
         let f = fixtures::sample(n,stride);
         println!("{} vertices, {} byte stride, {} bytes",n,stride*4,f.len());
