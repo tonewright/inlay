@@ -161,7 +161,7 @@ checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 
 [[package]]
 name = "inlay"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "serde",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "inlay-comparison"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "gltf",
  "inlay",

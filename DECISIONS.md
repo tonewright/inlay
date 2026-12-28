@@ -1,6 +1,6 @@
 # Documentation index
 
-**Inlay 0.9 · 2026-12-26.** Start with the [README](README.md) for installation and a position edit. Run `cargo doc --locked --no-deps --open` for the API reference.
+**Inlay 0.10 · 2026-12-28.** Start with the [README](README.md) for installation and a position edit. Run `cargo doc --locked --no-deps --open` for the API reference.
 
 ## Using Inlay
 
@@ -11,6 +11,7 @@
 | How do I choose a reader, validate a model and set limits? | [Validation](docs/VALIDATION.md) |
 | How do I inspect triangles and edit joint weights? | [Skinning](docs/SKIN.md) |
 | How do I read geometry in blocks or load selected tracks? | [Streaming](docs/STREAMS.md) |
+| How do I reorder or remove morphs? | [Target slots and weights](docs/VALIDATION.md#remap-named-targets) |
 | How do I combine meshes and reuse a finished model? | [Assembly](docs/FINISHED.md) |
 | How do I verify output with another reader? | [Round trips](docs/ROUNDTRIP.md) |
 | Where does Inlay allocate? | [Memory and measurement](docs/PERFORMANCE.md) |

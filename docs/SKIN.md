@@ -1,6 +1,6 @@
 # Editing skin weights and inspecting triangles
 
-**Inlay 0.9 · 2026-12-26.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
+**Inlay 0.10 · 2026-12-28.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
 
 ## Read the source
 

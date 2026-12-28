@@ -1,6 +1,6 @@
 # Verify a GLB round trip
 
-**Inlay 0.9 · 2026-12-26.** Run these checks from the repository root. The first three use generated geometry. The optional checks use independent readers and writers.
+**Inlay 0.10 · 2026-12-28.** Run these checks from the repository root. The first three use generated geometry. The optional checks use independent readers and writers.
 
 ## Check a position edit
 

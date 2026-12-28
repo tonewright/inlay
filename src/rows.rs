@@ -3,18 +3,11 @@
 
 //! Batch edits of stored float rows. The caller owns transforms and updates to JSON bounds.
 
-use crate::format::{FLOAT, mode};
+use crate::{format::FLOAT, lane::View};
 use serde_json::Value;
 use crate::{Accessor, ReadError, invalid, accessor::{byte_field, number, laid}, scene::array};
 
 type Result<T> = std::result::Result<T, ReadError>;
-
-#[derive(Default)]
-struct View {
-    shared: bool,
-    rows: Vec<usize>,
-    sparse: usize,
-}
 
 /// One checked batch over an immutable document. Its storage index lives only as long as the batch.
 pub struct RowEditor<'a> {
@@ -45,69 +38,16 @@ pub fn edit_rows(doc: &Value, source: &[u8], capacity: usize,
             return Err(ReadError::Unsupported("editing extended geometry".into()));
         }
     }
-    let table = array(doc, "bufferViews")?;
+    let views = crate::lane::Storage::new(doc, source.len())?.views;
     let accessors = array(doc, "accessors")?;
-    let mut views: Vec<_> = (0..table.len()).map(|_| View::default()).collect();
-    let mut ranges = Vec::with_capacity(table.len());
-    for (i, v) in table.iter().enumerate() {
-        if v.get("extensions").is_some() { return Err(invalid("/bufferViews","extended storage")); }
-        let n = number(&v["byteLength"], "byteLength")?;
-        let (r, _) = crate::layout::span(doc, source.len(), i, 0, n)?;
-        ranges.push((r.start, r.end, i));
-    }
-    ranges.sort_unstable();
-    let mut longest: Option<(usize,usize)> = None;
-    for (start, end, i) in ranges {
-        if let Some((prev, j)) = longest && start < prev {
-            views[i].shared = true;
-            views[j].shared = true;
-        }
-        if longest.is_none_or(|(prev, _)| end > prev) { longest = Some((end, i)); }
-    }
-    let view = |v:&Value| -> Result<usize> {
-        crate::scene::index(&v["bufferView"], table.len(), "/bufferViews")
-    };
-    for image in array(doc, "images")? {
-        if image.get("bufferView").is_some() { views[view(image)?].shared = true; }
-    }
-    for (i, a) in accessors.iter().enumerate() {
-        if a.get("bufferView").is_some() { views[view(a)?].rows.push(i); }
-        if let Some(s) = a.get("sparse") {
-            for k in ["indices","values"] { views[view(&s[k])?].sparse += 1; }
-        }
-    }
-    #[derive(Copy, Clone, PartialEq)]
-    enum Role<'a> { Attribute(bool, &'a str), Indices(u64), Bind, Animation }
     let mut roles = vec![None; accessors.len()];
     let mut conflicts = vec![false; accessors.len()];
-    fn mark<'a>(roles: &mut [Option<Role<'a>>], conflicts: &mut [bool], v: &Value, role: Role<'a>) -> Result<()> {
-        let id = crate::scene::index(v, roles.len(), "/accessors")?;
+    crate::accessor_uses(doc, |id, role| {
         if let Some(old) = roles[id].replace(role) {
-            conflicts[id] |= old != role || role == Role::Animation;
+            conflicts[id] |= old != role || role == crate::AccessorRole::Animation;
         }
         Ok(())
-    }
-    for m in array(doc, "meshes")? {
-        for p in array(m, "primitives")? {
-            if p.get("extensions").is_some() { return Err(invalid("/primitives","extended geometry")); }
-            if let Some(v) = p.get("indices") {
-                mark(&mut roles, &mut conflicts, v, Role::Indices(p["mode"].as_u64().unwrap_or(mode::TRIANGLES)))?;
-            }
-            for (i, block) in std::iter::once(&p["attributes"]).chain(array(p,"targets")?).enumerate() {
-                for (key, v) in block.as_object().ok_or_else(|| invalid("/attributes","expected object"))? {
-                    mark(&mut roles, &mut conflicts, v, Role::Attribute(i != 0, key))?;
-                }
-            }
-        }
-    }
-    for a in array(doc, "animations")? {
-        for s in array(a, "samplers")? {
-            for k in ["input","output"] { mark(&mut roles, &mut conflicts, &s[k], Role::Animation)?; }
-        }
-    }
-    for s in array(doc, "skins")? {
-        if let Some(id) = s.get("inverseBindMatrices") { mark(&mut roles, &mut conflicts, id, Role::Bind)?; }
-    }
+    })?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(capacity.max(source.len())).map_err(|_| invalid("/buffers","allocation failed"))?;
     bytes.extend_from_slice(source);
@@ -127,11 +67,11 @@ impl RowEditor<'_> {
             let at = number(v, "bufferView")?;
             let view = &self.views[at];
             if view.shared || view.sparse > 0 { return Err(bad()); }
-            if view.rows.len() > 1 {
+            if view.rows().nth(1).is_some() {
                 let range = |obj:&Value,width| laid(doc,self.source.len(),at,byte_field(obj,"byteOffset")?,
                     number(&obj["count"],"count")?,width);
                 let (r,stride)=range(a,size)?;
-                for &j in &view.rows {
+                for j in view.rows() {
                     if j == id { continue; }
                     let b = &doc["accessors"][j];
                     let width = crate::accessor::element_size(b)?;
@@ -146,7 +86,7 @@ impl RowEditor<'_> {
         if let Some(s) = a.get("sparse") {
             let at = number(&s["values"]["bufferView"], "bufferView")?;
             let view = &self.views[at];
-            if view.shared || view.sparse != 1 || !view.rows.is_empty() { return Err(bad()); }
+            if view.shared || view.sparse != 1 || view.rows().next().is_some() { return Err(bad()); }
         }
         Ok(())
     }

@@ -38,7 +38,12 @@ pub fn generated(compare: impl Fn(usize, &[u8], &[[f32;3]], &[u8], &[[f32;3]])) 
         assert_eq!(fast.positions(0).unwrap(), data);
         let mut delta = vec![[0.;3]; n];
         for i in (0..n).step_by(1 + seed % 17) { delta[i] = [1.,-0.125,0.]; }
-        p.append_position_morph(0, "Test", -1., &delta).unwrap();
+        let moved: Vec<_> = delta.iter().copied().enumerate().filter(|(_, row)| *row != [0.;3])
+            .map(|(i,row)| (i as u32,row)).collect();
+        p.append_sparse_morphs(0, [("Test",-1.,moved.as_slice())], inlay::MorphIndices::U32).unwrap();
+        let mut direct = Parsed::of(&bytes).unwrap();
+        direct.append_position_morph(0, "Test", -1., &delta).unwrap();
+        assert_eq!(p.to_bytes().unwrap(),direct.to_bytes().unwrap(), "seed {seed}");
         let appended = p.to_bytes().unwrap();
         let source = Parsed::validated(&appended).unwrap();
         let fast = inlay::GeometryReader::of(&appended).unwrap();

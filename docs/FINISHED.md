@@ -1,6 +1,6 @@
 # Assemble and reuse a segmented GLB
 
-**Inlay 0.9 · 2026-12-26.** Combine meshes and write the same model repeatedly without joining the binary segments or serializing the JSON on every write.
+**Inlay 0.10 · 2026-12-28.** Combine meshes and write the same model repeatedly without joining the binary segments or serializing the JSON on every write.
 
 ## Build one mesh and write it twice
 
@@ -63,6 +63,31 @@ It also rejects incoming parts copied from extended views, including after owner
 The lower-level `copied_view` carries stride and target only. Reference error paths start at the incoming mesh.
 Material IDs, extras, semantic meaning and scene references stay with the caller. Validate the complete model separately.
 Use `append` and `bin::rebase` separately when a part contains several meshes.
+
+## Copy a mesh
+
+`mesh_copy` checks the mesh’s core references, sparse order and view layouts before allocating
+output tables. Use `byte_length` to budget padded BIN bytes. A view shared by several accessors
+counts once per plan. Each source view must fit inside one BIN piece.
+
+```rust
+fn copy<'a>(source: &'a inlay::Parsed<'_>, output: &mut inlay::Bin<'a>)
+    -> Result<serde_json::Value, inlay::ReadError>
+{
+    let (mut mesh, part) = source.mesh_copy(0)?.into_parts()?;
+    output.append_mesh(&mut mesh, part)?;
+    Ok(mesh)
+}
+```
+
+`into_parts` clones mesh and accessor metadata, retains view names and extras, and borrows
+the original view bytes. Repeated references share one output accessor. A failed plan leaves
+the source and destination unchanged. The copy rejects extensions on copied objects and
+unordered sparse indices. The legacy triangle reader remains available for inspection.
+
+Copy or remap materials, required extension declarations, skins and node overrides separately.
+For metadata that refers to other objects by ID, update those IDs in your application.
+Validate the resulting document before saving.
 
 ## Edit or compare
 

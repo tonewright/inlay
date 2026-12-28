@@ -136,7 +136,12 @@ impl<'a> Parsed<'a> {
     fn checked_spans(&self, mesh:usize) -> Result<Vec<Span>> {
         editable(&self.document, Some(mesh))?;
         let spans = self.position_spans(mesh)?;
-        for s in &spans { s.exclusive(F32_VEC3_BYTES, "position", &self.document, self.bin().len())?; }
+        if let [span] = &spans[..] {
+            span.exclusive(F32_VEC3_BYTES, "position", &self.document, self.bin().len())?;
+        } else {
+            let storage = crate::lane::Exclusive::new(&self.document, self.bin().len())?;
+            for span in &spans { storage.check(span, F32_VEC3_BYTES, "position", &self.document)?; }
+        }
         Ok(spans)
     }
 
