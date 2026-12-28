@@ -30,9 +30,10 @@ external resources or image loading, see [gltf-rs](https://docs.rs/gltf/1.4.1/gl
 | Extract positions, indices or custom attributes | `GeometryReader::of` | [Geometry](docs/VALIDATION.md#read-geometry) |
 | Check a file or edit geometry | `Parsed::validated` | [Validation](docs/VALIDATION.md#validation-scope) |
 | Change JSON while borrowing the BIN | `Editable::of` | [File layout](docs/FORMAT.md) |
-| Inspect triangles or edit joint weights | `Parsed::triangles`, `replace_influences` | [Skinning](docs/SKIN.md) |
+| Read attributes in corner order | `Accessor::gather_floats` | [Indexed reads](docs/STREAMS.md#gather-triangle-corners) |
+| Edit joint weights | `check_skin_edit`, `mesh_influences_to_bytes` | [Skinning](docs/SKIN.md) |
 | Read custom vertex IDs | `Parsed::vertex_ids` | [Vertex identity](docs/FORMAT.md#vertex-identity) |
-| Append or reorder morphs | `append_sparse_morphs`, `remap_morph_targets` | [Morph targets](docs/VALIDATION.md#add-a-position-morph) |
+| Append or reorder morphs | `append_sparse_morphs`, `remap_animated_morph_targets` | [Morph targets](docs/VALIDATION.md#add-a-position-morph) |
 | Read sparse morphs or animation tracks | `checked_geometry`, `samplers` | [Streaming](docs/STREAMS.md) |
 | Copy a mesh or reuse a finished GLB | `mesh_copy`, `Bin::finish_glb` | [Assembly](docs/FINISHED.md) |
 | Estimate decoded size before import | `instance_counts` | [Budgets](docs/VALIDATION.md#handling-large-inputs) |
@@ -45,7 +46,7 @@ and commit `Cargo.lock` to keep the resolved revision.
 
 ```toml
 [dependencies]
-inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.10" }
+inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.11" }
 ```
 
 Set `default-features = false` to omit `Editable` and its sonic-rs dependency.
@@ -79,31 +80,31 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 
 ## Performance
 
-With 60,000 vertices split across 400 primitives, checking a position edit took **0.24 ms**
-in 0.10 and **34.83 ms** in 0.9. Parsing, editing and writing the complete GLB took
-**2.62 ms** and **36.88 ms** respectively. Appending 400 sparse morphs took **2.40 ms**
-in one batch versus **12.85 ms** in separate calls to 0.10.
+Writing skin weights for 60,000 vertices across 400 primitives took **4.84 ms** with
+`mesh_influences_to_bytes` and **194.58 ms** with one replacement per primitive.
+Both paths produced identical files. On a packed mesh of the same size, appending one
+position morph took **158 µs** in 0.11 and **316 µs** in 0.10, excluding parsing and output.
 
 ### Comparison with gltf-rs
 
 Median microseconds for a 2.78 MB GLB with 60,000 vertices, a 32-byte stride and ten
 sparse targets. Lower is faster.
 
-| Operation | Inlay 0.10 | gltf-rs 1.4.1 |
+| Operation | Inlay 0.11 | gltf-rs 1.4.1 |
 | --- | ---: | ---: |
-| Parse JSON and rename a mesh | 7.21 | 16.68 |
-| Open and read positions | 115.56 | 484.44 |
-| Read positions from an open model | 100.42 | 462.75 |
-| Read indices from an open model | 20.15 | 163.83 |
-| Expand a sparse morph | 34.77 | 406.37 |
-| Assemble into a new vector | 797.89 | 730.70 |
-| Assemble into a reused vector | 103.63 | 103.05 |
-| Prepare an owned BIN and assemble | 1,265.42 | 2,048.07 |
+| Parse JSON and rename a mesh | 7.27 | 17.74 |
+| Open and read positions | 107.05 | 468.87 |
+| Read positions from an open model | 92.28 | 448.59 |
+| Read indices from an open model | 18.00 | 155.80 |
+| Expand a sparse morph | 32.28 | 406.30 |
+| Assemble into a new vector | 658.99 | 646.32 |
+| Assemble into a reused vector | 105.66 | 103.71 |
+| Prepare an owned BIN and assemble | 1,175.79 | 1,738.31 |
 
-Five runs with default features on one logical CPU of a Windows i9-13900KF, Rust 1.95,
+Six paired runs with default features on one logical CPU of a Windows i9-13900KF, Rust 1.95,
 with other builds active. The rename excludes serialization. Geometry reads use `GeometryReader`.
-Fresh assembly varied enough that each library won individual runs. For an owned BIN,
-`wrap_bin` can reuse the allocation.
+Inlay took less time in 2 of 6 fresh assembly runs and 1 of 6 reused-buffer runs.
+With an owned BIN, `wrap_bin` reused the allocation and won 6 of 6 runs.
 
 [Reproduce the comparison](docs/PERFORMANCE.md#compare-with-gltf-rs) · [Version comparisons](docs/BENCHMARKS.md)
 

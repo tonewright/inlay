@@ -74,6 +74,24 @@ fn main() {
         both!("stream all XYZ",lib,_p,{let mut out=Vec::with_capacity(f.len()+64);lib::Parsed::of(&f).unwrap().write_positions(0,&points,&mut out).unwrap();out});
         both!("direct edit",lib,_p,lib::Parsed::of(&f).unwrap().positions_to_bytes(0,&points).unwrap());
         both!("morph append",lib,_p,{let mut p=lib::Parsed::of(&f).unwrap();p.append_position_morph(0,"Added",1.,&morph).unwrap();p.to_bytes().unwrap()});
+        let mut current = [0.;31];
+        let mut baseline = [0.;31];
+        for i in 0..current.len() {
+            macro_rules! isolated {
+                ($lib:ident,$results:ident) => {{
+                    let mut p=$lib::Parsed::of(&f).unwrap();
+                    let begin=Instant::now();
+                    p.append_position_morph(0,"Added",1.,black_box(&morph)).unwrap();
+                    $results[i]=begin.elapsed().as_secs_f64()*1e6;
+                    black_box(p);
+                }}
+            }
+            if i%2==0 { isolated!(inlay,current); isolated!(oldinlay,baseline); }
+            else { isolated!(oldinlay,baseline); isolated!(inlay,current); }
+        }
+        current.sort_by(f64::total_cmp);
+        baseline.sort_by(f64::total_cmp);
+        println!("{:22} {:10.2} us {:10.2} us {:6.2}x","append only",current[15],baseline[15],baseline[15]/current[15]);
         let (doc,bin)=inlay::chunks(&f).unwrap();
         let cut=doc["bufferViews"][1]["byteOffset"].as_u64().unwrap() as usize;
         macro_rules! segmented {

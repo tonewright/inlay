@@ -50,6 +50,26 @@ impl Parsed<'_> {
     /// # Ok(()) }
     /// ```
     pub fn remap_morph_targets(&mut self, edits: &[MorphRemap<'_>]) -> Result<(), ReadError> {
+        self.remap(edits,false)
+    }
+
+    /// Remap targets and their animated weights in one transaction.
+    /// Like [Self::remap_morph_targets], also selecting each key's values and cubic
+    /// tangents in the new order. Checks all core channels of affected animations.
+    /// Appends scalar float streams and preserves shared source accessors.
+    /// Removing all slots removes the corresponding channels. Rejects an empty
+    /// animation, extended tracks or a staged output over the decode limit.
+    ///
+    /// ```
+    /// # fn edit(file:&mut inlay::Parsed<'_>) -> Result<(),inlay::ReadError> {
+    /// file.remap_animated_morph_targets(&[inlay::MorphRemap { mesh:0, keep:&[(1,"Open")] }])
+    /// # }
+    /// ```
+    pub fn remap_animated_morph_targets(&mut self, edits:&[MorphRemap<'_>]) -> Result<(),ReadError> {
+        self.remap(edits,true)
+    }
+
+    fn remap(&mut self, edits:&[MorphRemap<'_>], animated:bool) -> Result<(),ReadError> {
         if edits.is_empty() { return Ok(()); }
         let doc = self.document();
         let meshes = array(doc, "meshes")?;
@@ -98,21 +118,7 @@ impl Parsed<'_> {
         }
         if structural {
             crate::lane::editable(doc, None)?;
-            for animation in array(doc, "animations")? {
-                for channel in array(animation, "channels")? {
-                    let target = &channel["target"];
-                    if target.get("extensions").is_some() {
-                        return Err(ReadError::Unsupported("extended animation target".into()));
-                    }
-                    if target["path"] == "weights" {
-                        let node = index(&target["node"], nodes.len(), "/animations/channels/target/node")?;
-                        let mesh = index(&nodes[node]["mesh"], plans.len(), "/nodes/mesh")?;
-                        if matches!(plans[mesh], Some((_, true, _))) {
-                            return Err(ReadError::Unsupported("animated morph target".into()));
-                        }
-                    }
-                }
-            }
+            Tracks::plan(self,&plans,animated)?.commit(self)?;
         }
         if !changed { return Ok(()); }
         let doc = self.document_mut();
@@ -129,6 +135,107 @@ impl Parsed<'_> {
             }
         }
         for (i, keep) in overrides { select(&mut doc["nodes"][i], "weights", keep); }
+        Ok(())
+    }
+}
+
+type SlotPlan<'a> = Option<(usize,bool,&'a [(usize,&'a str)])>;
+
+#[derive(Default)]
+struct Tracks {
+    streams: crate::Bin<'static>,
+    animations: Vec<(usize,Value)>,
+}
+
+impl Tracks {
+    fn plan(file:&Parsed<'_>, plans:&[SlotPlan<'_>], animated:bool) -> Result<Self,ReadError> {
+        let doc = file.document();
+        let nodes = array(doc,"nodes")?;
+        let mut tracks = Tracks::default();
+        let mut checks = crate::animation::AnimationChecks::new(file.limits.validation_elements);
+        let mut outputs = std::collections::BTreeMap::new();
+        for (i,animation) in array(doc,"animations")?.iter().enumerate() {
+            let channels = array(animation,"channels")?;
+            let mut selected = Vec::new();
+            for (j,channel) in channels.iter().enumerate() {
+                let target = &channel["target"];
+                if target.get("extensions").is_some() {
+                    return Err(ReadError::Unsupported("extended animation target".into()));
+                }
+                if target["path"]!="weights" { continue; }
+                let node = index(&target["node"],nodes.len(),"/animations/channels/target/node")?;
+                let mesh = index(&nodes[node]["mesh"],plans.len(),"/nodes/mesh")?;
+                if let Some((count,true,keep)) = plans[mesh] {
+                    if !animated { return Err(ReadError::Unsupported("animated morph target".into())); }
+                    selected.push((j,mesh,count,keep));
+                }
+            }
+            if selected.is_empty() { continue; }
+            let checked = file.checked_channels(i,&mut checks)?;
+            let mut copy = animation.clone();
+            let mut changes = std::collections::BTreeMap::new();
+            let mut removed = HashSet::new();
+            let mut uses = vec![0; array(animation,"samplers")?.len()];
+            for c in &checked { uses[c.sampler]+=1; }
+            for &(j,_,_,_) in &selected { uses[checked[j].sampler]-=1; }
+            for (j,mesh,count,keep) in selected {
+                let channel = &checked[j];
+                let sampler = channel.sampler;
+                let source = &animation["samplers"][sampler];
+                if [animation,&channels[j],source].iter().any(|v| v.get("extensions").is_some())
+                    || [channel.input,channel.output].iter().any(|&id| crate::layout::extended(&doc["accessors"][id])) {
+                    return Err(ReadError::Unsupported("extended weight track".into()));
+                }
+                if keep.is_empty() {
+                    removed.insert(j);
+                    continue;
+                }
+                let output = match outputs.entry((channel.output,mesh)) {
+                    std::collections::btree_map::Entry::Occupied(e) => *e.get(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        let accessor = file.accessor(channel.output)?;
+                        let n = accessor.count()/count*keep.len();
+                        crate::budget(n,4,file.limits.decoded_bytes.saturating_sub(tracks.streams.byte_length()))?;
+                        let values = accessor.values()?;
+                        let view = tracks.streams.view_f32(n,None,|out| {
+                            for (dst,row) in out.chunks_exact_mut(keep.len()).zip(values.chunks_exact(count)) {
+                                for (v,&(id,_)) in dst.iter_mut().zip(keep) { *v = row[id]; }
+                            }
+                        })?;
+                        let id = tracks.streams.accessor(view,crate::Component::F32,crate::Dimensions::Scalar,n,0)?;
+                        *e.insert(array(doc,"accessors")?.len()+id)
+                    }
+                };
+                let id = *changes.entry((sampler,output)).or_insert_with(|| {
+                    let id = if uses[sampler]==0 {
+                        uses[sampler]=1;
+                        sampler
+                    } else {
+                        let table = copy["samplers"].as_array_mut().unwrap();
+                        table.push(source.clone());
+                        table.len()-1
+                    };
+                    copy["samplers"][id]["output"] = json!(output);
+                    id
+                });
+                copy["channels"][j]["sampler"] = json!(id);
+            }
+            if removed.len()==channels.len() {
+                return Err(ReadError::Unsupported("removing the last channel of an animation".into()));
+            }
+            if !removed.is_empty() {
+                let table = copy["channels"].as_array_mut().unwrap();
+                *table = std::mem::take(table).into_iter().enumerate()
+                    .filter_map(|(id,c)| (!removed.contains(&id)).then_some(c)).collect();
+            }
+            tracks.animations.push((i,copy));
+        }
+        Ok(tracks)
+    }
+
+    fn commit(self, file:&mut Parsed<'_>) -> Result<(),ReadError> {
+        if self.streams.byte_length()!=0 { file.append_streams(self.streams)?; }
+        for (id,animation) in self.animations { file.document_mut()["animations"][id]=animation; }
         Ok(())
     }
 }

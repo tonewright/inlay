@@ -103,7 +103,7 @@ impl<'a> Frame<'a> {
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.total);
-        self.assemble_into(&mut out);
+        self.append_to(&mut out);
         out
     }
 
@@ -112,6 +112,11 @@ impl<'a> Frame<'a> {
     pub fn assemble_into(&self, out: &mut Vec<u8>) {
         out.clear();
         out.reserve(self.total);
+        self.append_to(out);
+    }
+
+    #[inline]
+    fn append_to(&self, out:&mut Vec<u8>) {
         out.extend_from_slice(&self.head);
         out.extend_from_slice(self.json);
         out.extend_from_slice(&self.middle[..self.split]);

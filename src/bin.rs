@@ -430,10 +430,11 @@ impl<'a> Bin<'a> {
 
     /// Append `part` without copying its binary data. Return the base accessor index.
     /// Use [Self::append_mesh] to update a single mesh’s references in the same operation.
-    pub fn append(&mut self, part: Bin<'a>) -> Result<usize, ReadError> {
+    pub fn append(&mut self, mut part: Bin<'a>) -> Result<usize, ReadError> {
         self.room(part.byte_length())?;
         self.seal();
         let (bytes, views, accessors) = (self.before, self.views.len(), self.accessors.len());
+        part.relocate(bytes, views);
         self.before += part.byte_length();
         self.done.extend(part.done);
         if !part.words.is_empty() {
@@ -441,24 +442,27 @@ impl<'a> Bin<'a> {
         }
         self.omitted_view_extensions |= part.omitted_view_extensions;
         self.attached.extend(part.attached);
-        for mut view in part.views {
+        self.views.extend(part.views);
+        self.accessors.extend(part.accessors);
+        Ok(accessors)
+    }
+
+    pub(crate) fn relocate(&mut self, bytes:usize, views:usize) {
+        for view in &mut self.views {
             view["byteOffset"] = json!(view["byteOffset"].as_u64().unwrap_or(0) as usize + bytes);
-            self.views.push(view);
         }
         let shift = |v: Option<&mut Value>| {
             if let Some(v) = v && let Some(at) = v.as_u64() {
                 *v = json!(at as usize + views);
             }
         };
-        for mut accessor in part.accessors {
+        for accessor in &mut self.accessors {
             shift(accessor.get_mut("bufferView"));
             if let Some(sparse) = accessor.get_mut("sparse") {
                 shift(sparse.get_mut("indices").and_then(|i| i.get_mut("bufferView")));
                 shift(sparse.get_mut("values").and_then(|v| v.get_mut("bufferView")));
             }
-            self.accessors.push(accessor);
         }
-        Ok(accessors)
     }
 
     fn push_view(&mut self, offset: usize, length: usize, target: Option<u32>) -> usize {
@@ -478,7 +482,10 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
     }
 }
 
-pub use crate::mesh::rebase;
+#[path="rebase.rs"]
+mod rebase;
+pub use rebase::rebase;
+pub(crate) use rebase::shifts;
 
 pub(crate) fn view_data<'a>(document: &Value, bytes: Chunk<'a>, at: usize) -> Option<&'a [u8]> {
     let view = document["bufferViews"].get(at)?;

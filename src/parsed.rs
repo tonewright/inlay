@@ -60,6 +60,37 @@ impl<'a> Parsed<'a> {
         self.bin.chunk()
     }
 
+    pub(crate) fn borrowed(&self) -> Parsed<'_> {
+        let bin = match &self.bin {
+            Held::Whole(b) => Held::Whole(Cow::Borrowed(b)),
+            Held::Pieces { pieces, .. } => Held::pieces(pieces.iter().map(Piece::lent).collect()),
+        };
+        Parsed { limits:self.limits, document:Cow::Borrowed(self.document()), bin,
+            original:self.original, original_json:self.original_json }
+    }
+
+    pub(crate) fn append_streams(&mut self, mut part:crate::Bin<'static>) -> Result<usize,ReadError> {
+        let doc = self.document();
+        let start = self.bin().len();
+        let bad = || crate::invalid("/buffers", "expected one aligned embedded buffer and accessor tables");
+        let view = doc["bufferViews"].as_array().ok_or_else(bad)?.len();
+        let accessor = doc["accessors"].as_array().ok_or_else(bad)?.len();
+        if !doc["buffers"].as_array().is_some_and(|b| b.len() == 1 && b[0].get("uri").is_none())
+            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| !crate::glb::matches_bin_length(n, start))
+            || !start.is_multiple_of(4) { return Err(bad()); }
+        let length = start.saturating_add(part.byte_length());
+        crate::glb::length(0,length).map_err(|_| crate::invalid("/buffers","appended data too large"))?;
+        part.relocate(start,view);
+        let views = std::mem::take(&mut part.views);
+        let accessors = std::mem::take(&mut part.accessors);
+        self.bin.append(part.into_pieces());
+        let doc = self.document_mut();
+        doc["buffers"][0]["byteLength"] = length.into();
+        doc["bufferViews"].as_array_mut().unwrap().extend(views);
+        doc["accessors"].as_array_mut().unwrap().extend(accessors);
+        Ok(accessor)
+    }
+
     /// Resolve accessor `at` against the binary chunk.
     pub fn accessor(&self, at: usize) -> Result<Accessor<'_>, ReadError> {
         Accessor::of(&self.document, self.bin(), at).map(|a| a.limited(self.limits))

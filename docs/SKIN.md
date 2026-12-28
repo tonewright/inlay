@@ -1,6 +1,6 @@
 # Editing skin weights and inspecting triangles
 
-**Inlay 0.10 · 2026-12-28.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
+**Inlay 0.11 · 2026-12-28.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
 
 ## Read the source
 
@@ -12,7 +12,26 @@
 6. Read `skin_joints(skin)` for the palette. If it returns `[8, 3, 12]`, joint slot `1` refers to node `3`.
 7. Call `influence_set(mesh, primitive, set, palette.len())` once per pair. Each set contains four lanes per vertex, including zero weights.
 
-## Write the edit
+## Edit an entire mesh
+
+Call `check_skin_edit(mesh, skin)` before computing new weights. It checks layouts and storage
+ownership without reading the current values. Use `validate` to check those values. Supply one
+entry per primitive, each containing all sets in numeric order.
+
+```rust
+use inlay::{InfluenceSet, JointPolicy, Parsed, ReadError};
+
+fn write(file: &Parsed<'_>, sets: &[Vec<InfluenceSet>]) -> Result<Vec<u8>, ReadError> {
+    file.mesh_influences_to_bytes(0, 0, sets, JointPolicy::Widen)
+}
+```
+
+Choose `Preserve` to reject a joint that cannot fit. Choose `Widen` to append u16 streams
+for affected sets. Neither option narrows existing u16 streams. Use `replace_mesh_influences`
+when more edits follow. Both writers validate the complete batch before changing the model.
+The total size of promoted joint streams must fit `Limits::decoded_bytes`.
+
+## Edit one primitive
 
 1. Resolve new nodes and their column-major inverse bind matrices. Pass them together to `append_joints` in palette order. Existing joint slots remain stable. If all binds are implicit identities and the new binds are identities too, the accessor remains absent. Otherwise Inlay writes a complete new matrix stream, leaving the old one intact.
 2. Put all sets of one primitive in order and call `replace_influences`. Every set must span POSITION. Supply finite weights in the closed interval from zero to one. You own the sum tolerance, pruning and normalization.

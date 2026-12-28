@@ -2,6 +2,13 @@
 
 **Release history · 2026-12-28.** Changes to the Git version of Inlay.
 
+## 0.11.0
+
+- Check, replace or write all skin sets for one mesh in a single transaction. Opt in to wider joint storage with `JointPolicy::Widen`.
+- Read attributes in corner order with `Accessor::gather_floats`.
+- Remap animated weights and cubic tangents with `remap_animated_morph_targets`. The existing remapper retains its rejection policy.
+- Skip redundant bounds updates when appending position morphs with many zero rows.
+
 ## 0.10.0
 
 - Check storage once per multi-primitive position edit or multi-set skin edit.

@@ -255,6 +255,61 @@ impl<'a> Accessor<'a> {
         Ok(())
     }
 
+    /// Gather rows in index order, including repeated corners. Uses the same normalization,
+    /// padding, truncation and sparse overrides as [Self::floats]. Invalid indices or a
+    /// length mismatch leave the output unchanged. Dense input needs no scratch.
+    /// Full sparse gathers can use a bounded dense array. Unordered sparse input
+    /// requires this array even for partial gathers.
+    ///
+    /// ```
+    /// # fn read(uv: &inlay::Accessor<'_>) -> Result<(),inlay::ReadError> {
+    /// let mut corners = [[0.;2];3];
+    /// uv.gather_floats(&[2,0,1], &mut corners)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn gather_floats<const W:usize>(&self, indices:&[u32], out:&mut [[f32;W]]) -> Result<(),ReadError> {
+        if indices.len()!=out.len() || indices.iter().max().is_some_and(|&i| i as usize >= self.count) {
+            return Err(crate::invalid("/indices","invalid gather length or vertex index"));
+        }
+        if indices.is_empty() || W==0 { return Ok(()); }
+        let row_bytes = std::mem::size_of::<[f32;W]>();
+        if self.unordered_sparse || (self.sparse.is_some() && indices.len()>=self.count
+            && self.count<=self.limit/row_bytes) {
+            crate::budget(self.count,row_bytes,self.limit)?;
+            let mut rows = vec![[0.;W]; self.count];
+            self.floats(0..self.count,&mut rows)?;
+            for (dst,&id) in out.iter_mut().zip(indices) { *dst = rows[id as usize]; }
+            return Ok(());
+        }
+        if self.bytes.is_empty() {
+            out.fill([0.;W]);
+        } else if self.component==FLOAT && self.width==W {
+            for (dst,&id) in out.iter_mut().zip(indices) {
+                let raw = &self.bytes[id as usize*self.stride..];
+                bytemuck::bytes_of_mut(dst).copy_from_slice(&raw[..W*4]);
+            }
+        } else {
+            for (dst,&id) in out.iter_mut().zip(indices) {
+                let raw = &self.bytes[id as usize*self.stride..];
+                *dst = [0.;W];
+                for (c,v) in dst.iter_mut().enumerate().take(self.width) {
+                    *v = Self::float_at(raw,self.component,self.normalized,c);
+                }
+            }
+        }
+        if self.sparse.is_some() {
+            for (dst,&id) in out.iter_mut().zip(indices) {
+                let at = id as usize;
+                self.each_sparse(at..at+1, |_,raw| {
+                    for (c,v) in dst.iter_mut().enumerate().take(self.width) {
+                        *v = Self::float_at(raw,self.component,self.normalized,c);
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn each_sparse(&self, range: std::ops::Range<usize>, mut put: impl FnMut(usize, &[u8])) {
         let Some(sparse) = &self.sparse else { return };
         let element = self.width * size_of(self.component).unwrap_or(4);

@@ -1,6 +1,6 @@
 # What Inlay checks
 
-**Inlay 0.10 · 2026-12-28.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
+**Inlay 0.11 · 2026-12-28.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
 | Task | Inlay | Your application |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | Read custom attributes | Decodes a named stream and preserves repeated IDs | Defines the semantic and maps IDs across topology changes |
 | Edit a skin | Checks palette slots, storage widths and individual weights | Chooses joints, influence counts, normalization and sum tolerances |
 | Read animations | Resolves selected tracks, keys and cubic tangents | Evaluates interpolation and applies transforms |
-| Remap morphs | Keeps primitive targets, names and instance weights aligned | Selects the order and names, handles animated weights |
+| Remap morphs | Keeps primitive targets, names and instance weights aligned. Can rewrite weight channels | Selects the order, names and animation policy |
 | Copy a mesh | Checks references and borrows shared views | Remaps scene links, materials and application metadata |
 | Estimate decoded size | Counts vertices, corners, attributes and targets per instance | Sets row costs, caps work and chooses a memory limit |
 | Write output | Emits headers, JSON, BIN data and padding | Flushes the writer, handles partial writes and replaces files |
@@ -27,6 +27,16 @@ consider editing the node transform instead.
 
 See [validation scope](VALIDATION.md#validation-scope) for the checks each reader performs
 and [editing guarantees](FORMAT.md#editing-and-fidelity) for the bytes each operation preserves.
+
+## Code organization
+
+- `format`, `layout`, `chunk` and `glb` define component sizes, byte ranges, storage and framing.
+- `Accessor` decodes one stream. `Bin` builds aligned views and owns reference relocation.
+- `Parsed` pairs a document with its BIN. Its writers share the checks for appending new streams.
+- `lane` checks exclusive storage. Skin and position editors plan replacements before changing bytes.
+- `remap` selects morph slots. It uses the animation reader to check affected clips and stages outputs before committing the edit.
+
+The public entry points are [listed by task](../README.md). Edit plans and storage indexes are private to the operation.
 
 ## What ships
 

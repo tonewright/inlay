@@ -123,9 +123,9 @@ jobs:
           echo "3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b  $RUNNER_TEMP/$file" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" cargo-semver-checks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Check both supported APIs against the 0.9 release
+      - name: Check both supported APIs against the 0.10 release
         env:
-          BASE: 05f46b83b795e43fb2304b04c23da5db86e9c835
+          BASE: 18ebf9b81237df3d9b956f06615363d3c4f0f4fb
         run: |
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --all-features
           cargo semver-checks --baseline-rev "$BASE" --release-type minor --only-explicit-features

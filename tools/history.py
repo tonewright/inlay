@@ -10,6 +10,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 baselines = {
+    "0.10": "18ebf9b81237df3d9b956f06615363d3c4f0f4fb",
     "0.9": "05f46b83b795e43fb2304b04c23da5db86e9c835",
     "0.8": "b55320047f39bf8844a760d6f5078b73ea56d224",
     "0.6": "9a1f0a881d5a6bddeff3d2c4b1ebcb3cf5d8f5f6",

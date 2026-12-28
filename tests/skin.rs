@@ -192,6 +192,8 @@ fn legacy_sparse_morphs_need_an_explicit_opt_in() {
     let mut out = [[0.;3];2];
     p.targets[0].moved.floats(0..2,&mut out).unwrap();
     assert_eq!(out,[[2.;3],[0.;3]]);
+    p.targets[0].moved.gather_floats(&[1,2], &mut out).unwrap();
+    assert_eq!(out,[[0.;3],[1.;3]]);
     bin[36..44].fill(0);
     assert!(inlay::triangles::legacy_primitives(&doc,&bin,mesh).is_err());
 }
@@ -220,4 +222,56 @@ fn direct_output_and_explicit_widening_preserve_unrelated_lanes() {
         assert_eq!(q.attribute_f32::<1>(0,0,"_TAG").unwrap(), [[42.];3]);
         assert!(q.visit_influences(0,0,0,256,|_,_,_| unreachable!()).is_err());
     }
+}
+
+#[test]
+fn batch_skin_checks_all_lanes_before_promoting_or_patching_any() {
+    use inlay::JointPolicy::{Preserve,Widen};
+    let mut b = Bin::default();
+    let mut prims = Vec::new();
+    for _ in 0..2 {
+        let pos = b.floats(inlay::Dimensions::Vec3,3,|_|{}).unwrap();
+        b.bound(pos,&[0.;3],&[0.;3]).unwrap();
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("POSITION".into(),json!(pos));
+        b.influences(&mut attrs,&[0;12],&[1.,0.,0.,0.].repeat(3),4,inlay::bin::JointWidth::Narrowest).unwrap();
+        prims.push(json!({"attributes":attrs}));
+    }
+    let source = model(257,false);
+    let mut doc = Parsed::of(&source).unwrap().document().clone();
+    doc["meshes"][0]["primitives"]=json!(prims);
+    doc["buffers"][0]["byteLength"]=json!(b.byte_length());
+    doc["bufferViews"]=json!(b.views());
+    doc["accessors"]=json!(b.accessors());
+    let mut p = Parsed::built(std::borrow::Cow::Owned(doc),b.into_pieces());
+    p.check_skin_edit(0,0).unwrap();
+    let before = p.to_bytes().unwrap();
+    let mut batch = [vec![rows(256)],vec![rows(1)]];
+    assert!(p.replace_mesh_influences(0,0,&batch[..1],Widen).is_err());
+    assert!(p.replace_mesh_influences(0,0,&batch,Preserve).is_err());
+    batch[1][0].weights[2][3]=f32::NAN;
+    assert!(p.replace_mesh_influences(0,0,&batch,Widen).is_err());
+    assert_eq!(p.to_bytes().unwrap(),before);
+    batch[1][0].weights[2][3] = -0.;
+    let out = p.mesh_influences_to_bytes(0,0,&batch,Widen).unwrap();
+    let borrowed = Parsed::of(&before).unwrap();
+    let sliced = batch.each_ref().map(Vec::as_slice);
+    assert_eq!(borrowed.mesh_influences_to_bytes(0,0,&sliced,Widen).unwrap(),out);
+    let mut tiny = Parsed::of_with_limits(&before,Limits { decoded_bytes:24,..Limits::default() }).unwrap();
+    let both = [vec![rows(256)],vec![rows(256)]];
+    assert!(matches!(tiny.replace_mesh_influences(0,0,&both,Widen),Err(inlay::ReadError::Limit { .. })));
+    assert_eq!(tiny.to_bytes().unwrap(),before);
+    assert_eq!(p.to_bytes().unwrap(),before);
+    p.replace_mesh_influences(0,0,&batch,Widen).unwrap();
+    assert_eq!(out,p.to_bytes().unwrap());
+    let q = Parsed::validated(&out).unwrap();
+    for (i,rows) in batch.iter().enumerate() {
+        let set = q.influence_set(0,i,0,257).unwrap();
+        assert_eq!(set,rows[0]);
+        assert_eq!(set.weights[2][3].to_bits(),rows[0].weights[2][3].to_bits());
+    }
+    let mut alias = Parsed::of(&before).unwrap();
+    alias.document_mut()["meshes"][0]["primitives"][1]["attributes"]["JOINTS_0"] = json!(1);
+    assert!(alias.check_skin_edit(0,0).is_err());
+    assert!(alias.mesh_influences_to_bytes(0,0,&batch,Widen).is_err());
 }

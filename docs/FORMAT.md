@@ -1,6 +1,6 @@
 # GLB editing contract
 
-**Inlay 0.10 · 2026-12-28.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
+**Inlay 0.11 · 2026-12-28.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
 
 ## Container and accessors
 
@@ -58,6 +58,8 @@ float bits, including the sign of zero. Calling `document_mut` or constructing a
 | Change extrema | Recompute affected bounds and serialize the JSON document. Key order, whitespace and numeric spelling can change. |
 | Append a position morph | Keep original binary prefix, existing accessor numbers, unrelated extras and target order. Serialize new bounds and default weight as JSON numbers widened from f32. |
 | Remap named targets | Update slots across all primitives and weight overrides. Retain the entire BIN, even for discarded slots. |
+| Remap animated targets | Append selected weight streams as float32 and keep the original BIN prefix. Unaffected channels keep their original samplers. |
+| Edit skin sets | Preserve unrelated lanes, including interleaved data. Widening appends new joint streams and redirects affected attributes. |
 | Copy a mesh | Borrow each referenced view once and renumber core references. Unreferenced data and original offsets are not retained. |
 | Compare an edit | Compare parsed JSON excluding selected bounds, and binary bytes outside the selected XYZ lanes. Call `positions` to validate finite values. |
 

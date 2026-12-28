@@ -173,3 +173,9 @@ fn width<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error
     }
     d.deserialize_str(Width)
 }
+
+pub(crate) fn extended(a: &Value) -> bool {
+    a.get("extensions").is_some() || a.get("sparse").is_some_and(|s|
+                s.get("extensions").is_some() || s["indices"].get("extensions").is_some()
+                || s["values"].get("extensions").is_some())
+}
