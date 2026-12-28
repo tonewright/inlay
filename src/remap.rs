@@ -154,6 +154,8 @@ impl Tracks {
         let mut tracks = Tracks::default();
         let mut checks = crate::animation::AnimationChecks::new(file.limits.validation_elements);
         let mut outputs = std::collections::BTreeMap::new();
+        let mut orders = std::collections::HashMap::new();
+        let mut order_ids = std::collections::HashMap::new();
         for (i,animation) in array(doc,"animations")?.iter().enumerate() {
             let channels = array(animation,"channels")?;
             let mut selected = Vec::new();
@@ -190,7 +192,12 @@ impl Tracks {
                     removed.insert(j);
                     continue;
                 }
-                let output = match outputs.entry((channel.output,mesh)) {
+                let order = *order_ids.entry(mesh).or_insert_with(|| {
+                    let slots: Vec<_> = keep.iter().map(|p| p.0).collect();
+                    let next = orders.len();
+                    *orders.entry((count,slots)).or_insert(next)
+                });
+                let output = match outputs.entry((channel.output,order)) {
                     std::collections::btree_map::Entry::Occupied(e) => *e.get(),
                     std::collections::btree_map::Entry::Vacant(e) => {
                         let accessor = file.accessor(channel.output)?;

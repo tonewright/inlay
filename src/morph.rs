@@ -192,16 +192,18 @@ impl<'n> Batch<'n> {
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];
         let mut seen = 0;
-        let mut zero_seen = false;
+        let mut previous_zero = false;
         for delta in deltas {
             if seen >= count { return Err(wrong_count()); }
             let id = seen;
             seen += 1;
-            if delta == [0.;3] {
-                if zero_seen { continue; }
-                zero_seen = true;
+            // ARM extrema can distinguish opposite zero signs. Only collapse repeated +0 rows.
+            if delta.map(f32::to_bits) == [0;3] {
+                if previous_zero { continue; }
+                previous_zero = true;
             } else {
-                moved.push((id as u32,delta));
+                previous_zero = false;
+                if delta != [0.;3] { moved.push((id as u32,delta)); }
             }
             for k in 0..3 {
                 if !delta[k].is_finite() { return Err(invalid("/sparse", "nonfinite delta")); }

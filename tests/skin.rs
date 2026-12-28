@@ -227,14 +227,16 @@ fn direct_output_and_explicit_widening_preserve_unrelated_lanes() {
 #[test]
 fn batch_skin_checks_all_lanes_before_promoting_or_patching_any() {
     use inlay::JointPolicy::{Preserve,Widen};
+    const COUNT:usize = 300;
+    let rows = |id| InfluenceSet { joints:vec![[id,0,0,0];COUNT], weights:vec![[1.,0.,0.,0.];COUNT] };
     let mut b = Bin::default();
     let mut prims = Vec::new();
     for _ in 0..2 {
-        let pos = b.floats(inlay::Dimensions::Vec3,3,|_|{}).unwrap();
+        let pos = b.floats(inlay::Dimensions::Vec3,COUNT,|_|{}).unwrap();
         b.bound(pos,&[0.;3],&[0.;3]).unwrap();
         let mut attrs = serde_json::Map::new();
         attrs.insert("POSITION".into(),json!(pos));
-        b.influences(&mut attrs,&[0;12],&[1.,0.,0.,0.].repeat(3),4,inlay::bin::JointWidth::Narrowest).unwrap();
+        b.influences(&mut attrs,&[0;COUNT*4],&[1.,0.,0.,0.].repeat(COUNT),4,inlay::bin::JointWidth::Narrowest).unwrap();
         prims.push(json!({"attributes":attrs}));
     }
     let source = model(257,false);
@@ -257,7 +259,8 @@ fn batch_skin_checks_all_lanes_before_promoting_or_patching_any() {
     let borrowed = Parsed::of(&before).unwrap();
     let sliced = batch.each_ref().map(Vec::as_slice);
     assert_eq!(borrowed.mesh_influences_to_bytes(0,0,&sliced,Widen).unwrap(),out);
-    let mut tiny = Parsed::of_with_limits(&before,Limits { decoded_bytes:24,..Limits::default() }).unwrap();
+    let mut tiny = Parsed::of_with_limits(&before,Limits { decoded_bytes:COUNT*size_of::<[u16;4]>(),..Limits::default() }).unwrap();
+    assert_eq!(tiny.mesh_influences_to_bytes(0,0,&batch,Widen).unwrap(),out);
     let both = [vec![rows(256)],vec![rows(256)]];
     assert!(matches!(tiny.replace_mesh_influences(0,0,&both,Widen),Err(inlay::ReadError::Limit { .. })));
     assert_eq!(tiny.to_bytes().unwrap(),before);

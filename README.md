@@ -83,7 +83,7 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 Writing skin weights for 60,000 vertices across 400 primitives took **4.84 ms** with
 `mesh_influences_to_bytes` and **194.58 ms** with one replacement per primitive.
 Both paths produced identical files. On a packed mesh of the same size, appending one
-position morph took **158 µs** in 0.11 and **316 µs** in 0.10, excluding parsing and output.
+position morph took **130 µs** in 0.11 and **319 µs** in 0.10, excluding parsing and output.
 
 ### Comparison with gltf-rs
 

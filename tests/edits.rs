@@ -327,6 +327,11 @@ fn remapping_checks_the_clock_and_limits_all_new_outputs_together() {
     let mut tiny=Parsed::of_with_limits(&bytes,inlay::Limits { decoded_bytes:16,..Default::default() }).unwrap();
     assert!(matches!(tiny.remap_animated_morph_targets(&edits),Err(ReadError::Limit { .. })));
     assert_eq!(tiny.to_bytes().unwrap(),bytes);
+    let same=[MorphRemap { mesh:0,keep:&[(1,"b"),(0,"a")] }, MorphRemap { mesh:1,keep:&[(1,"y"),(0,"x")] }];
+    tiny.remap_animated_morph_targets(&same).unwrap();
+    let c=tiny.animation_channels(0).unwrap();
+    assert_eq!((c[0].sampler,c[1].sampler),(0,0));
+    assert_eq!(tiny.document()["animations"][0]["samplers"].as_array().unwrap().len(),1);
     let clock=p.animation_channels(0).unwrap()[0].input;
     p.document_mut()["accessors"][clock]["extensions"]=json!({});
     let original=p.to_bytes().unwrap();

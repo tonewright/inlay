@@ -34,15 +34,15 @@ parsed document and replacement arrays were already available.
 
 ### One morph and indexed reads
 
-The [version harness](../tools/history.rs) compares 0.11 against 0.10.0 at `18ebf9b`
+The [version harness](PERFORMANCE.md#measure-many-primitives-and-targets) compares 0.11 against 0.10.0 at `18ebf9b`
 with default features disabled. One vertex in thirteen moves. The isolated append column
 excludes parsing and serialization. Each end-to-end pair checks identical GLB output.
 Times are in microseconds.
 
 | Record bytes | Append 0.10 | Append 0.11 | Full edit 0.10 | Full edit 0.11 |
 | ---: | ---: | ---: | ---: | ---: |
-| 12 | 315.7 | 157.8 | 821.9 | 652.3 |
-| 32 | 307.9 | 148.3 | 1382.8 | 1204.7 |
+| 12 | 318.7 | 130.0 | 930.0 | 726.6 |
+| 32 | 308.4 | 122.9 | 1377.4 | 1187.7 |
 
 The [geometry harness](../benches/geometry.rs) gathers 60,000 float32 positions
 in a fixed permutation. Both paths allocate the result. The direct read avoids a

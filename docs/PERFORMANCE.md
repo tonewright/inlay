@@ -16,7 +16,7 @@
 | `Accessor::gather_floats` | Dense input uses caller storage only. Ordered sparse input uses binary searches for small selections. For at least one request per source row on average, it decodes once if the temporary fits the budget. Legacy unordered input always needs the dense temporary for a nonempty gather. |
 | `check_skin_edit` | One shared storage index across primitives. No joint or weight arrays. |
 | `mesh_influences_to_bytes` | Keeps borrowed input and patches one output allocation. Promotion stages the new joint streams and clones the document. |
-| `remap_animated_morph_targets` | Clones affected animation metadata. Stages one new float stream per source output and edited mesh. The combined new streams must fit the decode budget. |
+| `remap_animated_morph_targets` | Clones affected animation metadata. Stages one new float stream per source output and distinct slot selection. The combined new streams must fit the decode budget. |
 | `Accessor::values` | Dense f32 output. `values_with_limit` can tighten the reader cap. The default 256 MiB cap applies per checked numeric output, not to total process memory. |
 | `replace_influences` | Borrowed BIN stays borrowed on a byte-identical edit. A changed edit copies borrowed storage once and reuses owned storage. Input arrays cost 24 bytes per vertex per set. |
 | `append_joints` | Checks the palette once per batch. A new explicit matrix stream costs 64 bytes per joint plus temporary storage and leaves the original BIN prefix in place. |
