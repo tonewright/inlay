@@ -3,6 +3,8 @@
 
 //! Cross-table and typed field checks for embedded core assets.
 
+use crate::bin::{ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER};
+use crate::format::FLOAT;
 use crate::{Parsed, ReadError, invalid, scene::{array,index}};
 use serde_json::Value;
 
@@ -51,9 +53,13 @@ fn factors(v:&Value,k:&str,n:usize) -> Result<()> {
 }
 
 fn resources(doc:&Value) -> Result<()> {
+    // Mipmap filters are valid only for minification.
+    const MIN_FILTERS: &[u64] = &[9728, 9729, 9984, 9985, 9986, 9987];
+    const MAG_FILTERS: &[u64] = &[9728, 9729];
+    const WRAP_MODES: &[u64] = &[33071, 33648, 10497]; // Clamp to edge, mirrored repeat, repeat.
     for s in array(doc,"samplers")? {
-        for (k,allowed) in [("minFilter",&[9728,9729,9984,9985,9986,9987][..]),("magFilter",&[9728,9729]),
-            ("wrapS",&[33071,33648,10497]),("wrapT",&[33071,33648,10497])] {
+        for (k,allowed) in [("minFilter",MIN_FILTERS),("magFilter",MAG_FILTERS),
+            ("wrapS",WRAP_MODES),("wrapT",WRAP_MODES)] {
             if s.get(k).is_some_and(|v|v.as_u64().is_none_or(|n|!allowed.contains(&n))) {
                 return Err(invalid(k,"unknown sampler parameter"));
             }
@@ -127,7 +133,7 @@ impl Parsed<'_> {
             for item in array(d,k)? {object(item)?;}
         }
         for v in array(d,"bufferViews")? {
-            if v.get("target").is_some_and(|n|!matches!(n.as_u64(),Some(34962|34963))) {
+            if v.get("target").is_some_and(|n|n != ARRAY_BUFFER && n != ELEMENT_ARRAY_BUFFER) {
                 return Err(invalid("/bufferViews/target","unknown target"));
             }
         }
@@ -151,9 +157,9 @@ impl Parsed<'_> {
                 object(p)?;
                 link(d,p,"indices","accessors")?;
                 link(d,p,"material","materials")?;
-                if let Some(v)=p.get("mode") {index(v,7,"mode")?;}
+                crate::scene::primitive_mode(p)?;
                 let pos=index(&p["attributes"]["POSITION"],accessors.len(),"POSITION")?;
-                if accessors[pos]["type"] != "VEC3" || accessors[pos]["componentType"] != 5126 {
+                if accessors[pos]["type"] != "VEC3" || accessors[pos]["componentType"] != FLOAT {
                     return Err(invalid("/accessors", "expected float32 VEC3 positions"));
                 }
                 for k in ["min","max"] { factors(&accessors[pos],k,3)?; }

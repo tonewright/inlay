@@ -103,6 +103,22 @@ fn invalid_layouts_leave_builder_tables_intact() {
 }
 
 #[test]
+fn readers_and_builders_agree_on_the_largest_vertex_stride() {
+    let bytes = [0u8; 512];
+    for stride in [252, 256] {
+        let doc = json!({"bufferViews":[{"buffer":0, "byteLength":512, "byteStride":stride}],
+            "accessors":[{"bufferView":0, "componentType":5126, "type":"VEC3", "count":2}]});
+        let mut b = Bin::default();
+        let view = b.raw(&bytes).unwrap();
+        let valid = stride == 252;
+        assert_eq!(b.set_stride(view, stride).is_ok(), valid);
+        assert_eq!(b.copied_view(&doc, &bytes, 0).is_some(), valid);
+        let p = Parsed::built(std::borrow::Cow::Owned(doc), b.into_pieces());
+        assert_eq!(p.accessor(0).is_ok(), valid);
+    }
+}
+
+#[test]
 fn copied_views_refuse_external_storage_and_padding() {
     let mut b = Bin::default();
     let mut doc = json!({"bufferViews":[{"buffer":0, "byteLength":4}], "buffers":[{"byteLength":3}]});

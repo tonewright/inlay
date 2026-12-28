@@ -121,6 +121,26 @@ fn builders_never_narrow_bad_corners_or_partial_skin_data() {
 }
 
 #[test]
+fn three_corners_form_a_strip_or_fan_but_only_triangles_are_read_as_a_list() {
+    let mut p = triangle();
+    for mode in 0..=7 {
+        p.document_mut()["meshes"][0]["primitives"][0]["mode"] = json!(mode);
+        assert_eq!(p.validate().is_ok(), !matches!(mode, 1 | 7), "mode {mode}");
+        assert_eq!(p.triangle_indices(0,0).is_ok(), mode == 4, "mode {mode}");
+    }
+}
+
+#[test]
+fn float_vertex_ids_use_the_full_unsigned_24_bit_range() {
+    let p = sample::build(Some([0., 16_777_215., 0.]));
+    assert_eq!(p.vertex_ids(0,0,"_VERTEX_ID").unwrap(), [0, 16_777_215, 0]);
+    for bad in [-1., 0.5, 16_777_216.] {
+        let p = sample::build(Some([0., bad, 0.]));
+        assert!(p.vertex_ids(0,0,"_VERTEX_ID").is_err());
+    }
+}
+
+#[test]
 fn bad_sparse_indices_are_rejected_on_input() {
     for pair in [[3u32, 2], [3, 3], [2, 4]] {
         let mut bin = Bin::default();

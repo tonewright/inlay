@@ -7,6 +7,7 @@
 //! borrow encoded bytes with [Bin::raw]. [Bin::finish_glb] transfers the storage
 //! tables and buffer into a finished model.
 
+use crate::format::{F32_VEC3_BYTES, JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES};
 use std::borrow::Cow;
 
 use serde_json::{json, Map, Value};
@@ -15,13 +16,13 @@ use crate::{Component, Dimensions, ReadError, invalid};
 use crate::chunk::{Chunk, Piece};
 
 /// Unsigned 8-bit components.
-pub const UNSIGNED_BYTE: u32 = 5121;
+pub const UNSIGNED_BYTE: u32 = Component::U8 as u32;
 /// Unsigned 16-bit components.
-pub const UNSIGNED_SHORT: u32 = 5123;
+pub const UNSIGNED_SHORT: u32 = Component::U16 as u32;
 /// Unsigned 32-bit components.
-pub const UNSIGNED_INT: u32 = 5125;
+pub const UNSIGNED_INT: u32 = Component::U32 as u32;
 /// IEEE 754 single-precision components.
-pub const FLOAT: u32 = 5126;
+pub const FLOAT: u32 = Component::F32 as u32;
 
 /// Vertex attribute buffer target.
 pub const ARRAY_BUFFER: u32 = 34962;
@@ -200,8 +201,8 @@ impl<'a> Bin<'a> {
             return None;
         }
         if let Some(stride) = view.get("byteStride") {
-            let stride = stride.as_u64()?;
-            if !stride.is_multiple_of(4) || !(4..=252).contains(&stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
+            let stride = usize::try_from(stride.as_u64()?).ok()?;
+            if !crate::layout::valid_stride(stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
                 return None;
             }
         }
@@ -221,7 +222,7 @@ impl<'a> Bin<'a> {
     /// Set the byte stride of a new vertex view before attaching accessors.
     pub fn set_stride(&mut self, view: usize, stride: usize) -> Result<(), ReadError> {
         let v = self.views.get_mut(view).ok_or_else(|| invalid("/bufferViews", "missing view"))?;
-        if !(4..=252).contains(&stride) || !stride.is_multiple_of(4) || v["target"] == ELEMENT_ARRAY_BUFFER
+        if !crate::layout::valid_stride(stride) || v["target"] == ELEMENT_ARRAY_BUFFER
             || self.attached[view] {
             return Err(invalid("/bufferViews/byteStride", "invalid stride or view already in use"));
         }
@@ -291,7 +292,8 @@ impl<'a> Bin<'a> {
     /// Require finite components in 0..=1 and unit sums within 0.0001 for newly authored data.
     /// Readers preserve the stored sums. Use [Self::influence_streams] to apply your own tolerance.
     pub fn influences(&mut self, attributes: &mut Map<String, Value>, joints: &[u16], weights: &[f32], width: usize, wide: JointWidth) -> Result<(), ReadError> {
-        if width == 0 || weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>()-1.0).abs()>0.0001) {
+        const UNIT_SUM_TOLERANCE: f32 = 0.0001;
+        if width == 0 || weights.chunks_exact(width).any(|v| (v.iter().sum::<f32>() - 1.0).abs() > UNIT_SUM_TOLERANCE) {
             return Err(invalid("/attributes", "invalid weights, expected unit sum"));
         }
         self.influence_streams(attributes, joints, weights, width, wide)
@@ -306,8 +308,11 @@ impl<'a> Bin<'a> {
         }
         let count = joints.len() / width;
         let narrow: Vec<_> = (0..width / 4).map(|set| wide == JointWidth::Narrowest &&
-            joints.chunks_exact(width).all(|row| row[set*4..set*4+4].iter().all(|&j| j <= 255))).collect();
-        let stride = narrow.iter().map(|&small| if small { 20usize } else { 24 }).fold(0, usize::saturating_add);
+            joints.chunks_exact(width).all(|row| row[set*4..set*4+4].iter().all(|&j| j <= u8::MAX as u16))).collect();
+        let stride = narrow.iter().map(|&small| {
+            let joints = if small { JOINTS_U8_BYTES } else { JOINTS_U16_BYTES };
+            joints + WEIGHTS_BYTES
+        }).fold(0, usize::saturating_add);
         self.reserve(count.saturating_mul(stride))?;
         for (set, small) in narrow.into_iter().enumerate() {
             let quad = |v: usize| -> [u16; 4] { joints[v * width + set * 4..][..4].try_into().expect("four joints a set") };
@@ -371,7 +376,7 @@ impl<'a> Bin<'a> {
         let width = encoding.width(last) as usize;
         let component = match width { 1 => UNSIGNED_BYTE, 2 => UNSIGNED_SHORT, _ => UNSIGNED_INT };
         let bytes = moved.len().saturating_mul(width);
-        self.reserve(moved.len().saturating_mul(12).saturating_add(bytes.saturating_add(3) & !3))?;
+        self.reserve(moved.len().saturating_mul(F32_VEC3_BYTES).saturating_add(bytes.saturating_add(3) & !3))?;
         let offset = self.offset();
         let indices = match width {
             1 => {

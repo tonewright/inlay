@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::geometry::{XYZ_BLOCK_ROWS, PAIR_BLOCK_ROWS};
+use crate::format::{FLOAT, F32_VEC3_BYTES};
 use crate::{Accessor, ReadError, invalid};
 use std::ops::Range;
 
@@ -23,7 +25,7 @@ impl Accessor<'_> {
     /// }
     /// ```
     pub fn visit_moved(&self, mut visit: impl FnMut(u32,[f32;3])->Result<()>) -> Result<()> {
-        if self.component_type()!=5126 || self.width()!=3 {
+        if self.component_type()!=FLOAT || self.width()!=3 {
             return Err(invalid("/accessors","expected float VEC3 deltas"));
         }
         let mut emit = |id, row:[f32;3]| {
@@ -33,13 +35,13 @@ impl Accessor<'_> {
         };
         if !self.has_base() { return self.sparse_xyz(emit); }
         if self.unordered_sparse {
-            crate::budget(self.count(),12,self.limit)?;
+            crate::budget(self.count(),F32_VEC3_BYTES,self.limit)?;
             let mut rows=vec![[0.;3];self.count()];
             self.floats(0..self.count(),&mut rows)?;
             for (i,row) in rows.into_iter().enumerate() {emit(i as u32,row)?;}
             return Ok(());
         }
-        let mut block = [[0.;3];512];
+        let mut block = [[0.;3]; XYZ_BLOCK_ROWS];
         for start in (0..self.count()).step_by(block.len()) {
             let end = start.saturating_add(block.len()).min(self.count());
             let rows = &mut block[..end-start];
@@ -58,8 +60,8 @@ impl Accessor<'_> {
             !(1..=16).contains(&A) || !(1..=16).contains(&B) {
             return Err(invalid("/attributes","mismatched vertex counts or widths"));
         }
-        let mut left = [[0.;A];256];
-        let mut right = [[0.;B];256];
+        let mut left = [[0.;A]; PAIR_BLOCK_ROWS];
+        let mut right = [[0.;B]; PAIR_BLOCK_ROWS];
         for start in (0..self.count()).step_by(left.len()) {
             let end = start.saturating_add(left.len()).min(self.count());
             let (a,b) = (&mut left[..end-start],&mut right[..end-start]);

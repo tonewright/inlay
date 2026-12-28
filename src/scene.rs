@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Ordered scene facts. No coordinate conversion, evaluation, welding or renaming.
+use crate::format::mode;
 use serde_json::Value;
 use crate::{Parsed, ReadError, invalid, budget};
 
@@ -125,6 +126,11 @@ pub(crate) fn index(v: &Value, size: usize, path: &str) -> Result<usize> {
         .ok_or_else(|| invalid(path, format!("invalid index {v} for {size} entries")))
 }
 
+pub(crate) fn primitive_mode(p: &Value) -> Result<u32> {
+    let Some(value) = p.get("mode") else { return Ok(mode::TRIANGLES as u32) };
+    Ok(index(value, mode::TRIANGLE_FAN as usize + 1, "mode")? as u32)
+}
+
 /// Resolve a forest in file order. Reject missing children, multiple parents and cycles.
 pub fn node_parents(nodes: &[Value]) -> Result<Vec<Option<usize>>> {
     let mut parents = vec![None; nodes.len()];
@@ -215,7 +221,7 @@ impl Parsed<'_> {
             let positions = index(&p["attributes"]["POSITION"], n, "POSITION")?;
             let a = self.accessor(positions)?;
             Ok(Primitive{
-                mode: p.get("mode").map_or(Ok(4), |v| index(v, 7, "mode"))? as u32,
+                mode: primitive_mode(p)?,
                 positions,
                 indices: p.get("indices").map(|v| index(v, n, "indices")).transpose()?,
                 vertices: a.count(),

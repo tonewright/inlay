@@ -70,12 +70,12 @@ fn core_tables_include_unselected_resources() {
         {"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"zfar":1,"znear":0.1}}]);
     d["materials"] = json!([{"normalTexture":{"index":0},"emissiveFactor":[1,1,1],
         "pbrMetallicRoughness":{"metallicFactor":0.5,"baseColorTexture":{"index":0,"texCoord":1},"baseColorFactor":[1,1,1,1]}}]);
-    d["samplers"] = json!([{"wrapS":10497,"minFilter":9728}]);
+    d["samplers"] = json!([{"wrapS":10497,"minFilter":9987,"magFilter":9728}]);
     d["textures"] = json!([{"source":0,"sampler":0}]);
     d["images"] = json!([{"uri":"stub.png"}]);
     p.validate_document().unwrap();
     for (field,bad) in [("/scene",json!(8)),("/nodes/0/camera",json!(4)),
-        ("/textures/0/source",json!(1)),("/samplers/0/wrapS",json!(0)),
+        ("/textures/0/source",json!(1)),("/samplers/0/wrapS",json!(0)),("/samplers/0/magFilter",json!(9987)),
         ("/materials/0/normalTexture/index",json!(2)),("/materials/0/emissiveFactor",json!([1])),
         ("/materials/0/pbrMetallicRoughness/metallicFactor",json!(false)),
         ("/cameras/0/type",json!("invalid")),("/images/0/uri",json!(42)),

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT};
 use crate::{Bin, Component, Dimensions, Parsed, ReadError, invalid, scene::{array,index}};
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,BTreeSet};
@@ -56,8 +57,8 @@ impl Property {
     }
 
     pub(crate) fn accepts(self,component:u64,normalized:bool) -> bool {
-        component==5126 || (normalized && matches!(self,Self::Weights(_)|Self::Rotation)
-            && matches!(component,5120..=5123))
+        component==FLOAT || (normalized && matches!(self,Self::Weights(_)|Self::Rotation)
+            && matches!(component, BYTE | UNSIGNED_BYTE | SHORT | UNSIGNED_SHORT))
     }
 
     pub(crate) fn layout(self) -> (&'static str,Dimensions,usize) {
@@ -168,7 +169,7 @@ impl Samplers<'_> {
         let input=index(&s["input"],n,"/animations/samplers/input")?;
         self.resolve(input)?;
         let clock=&self.streams[&input];
-        if clock.width!=1 || clock.component!=5126 { return Err(bad()); }
+        if clock.width!=1 || clock.component!=FLOAT { return Err(bad()); }
         self.ordered.entry(input).or_insert_with(||clock.values[0]>=0. && clock.values.windows(2).all(|p|p[0]<p[1]));
         self.inputs.insert(sampler,input);
         Ok(())

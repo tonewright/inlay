@@ -77,6 +77,11 @@ impl Views for Value {
     }
 }
 
+pub(crate) fn valid_stride(bytes: usize) -> bool {
+    const MAX_BYTE_STRIDE: usize = 252;
+    (4..=MAX_BYTE_STRIDE).contains(&bytes) && bytes.is_multiple_of(4)
+}
+
 impl View {
     fn range(self, view: usize, declared: usize, offset: usize, length: usize) -> Result<(Range<usize>, usize)> {
         if self.buffer != 0 {
@@ -84,7 +89,7 @@ impl View {
         }
         let start = self.byte_offset;
         let size = self.byte_length;
-        if self.byte_stride.is_some_and(|s| !(4..=252).contains(&s) || !s.is_multiple_of(4)) {
+        if self.byte_stride.is_some_and(|s| !valid_stride(s)) {
             return Err(ReadError::Malformed("invalid byte stride".into()));
         }
         if start.checked_add(size).is_none_or(|end| end > declared) || offset.checked_add(length).is_none_or(|end| end > size) {
