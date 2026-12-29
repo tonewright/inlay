@@ -3,9 +3,9 @@
 
 //! Coordinate named morph slots across a mesh and its instances.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, invalid, scene::{array, index}};
+use crate::{Parsed, ReadError, invalid, document::{array, index}};
 
 /// Ordered selection of existing named slots for one mesh.
 pub struct MorphRemap<'a> {
@@ -50,7 +50,7 @@ impl Parsed<'_> {
     /// # Ok(()) }
     /// ```
     pub fn remap_morph_targets(&mut self, edits: &[MorphRemap<'_>]) -> Result<(), ReadError> {
-        self.remap(edits,false)
+        self.remap(edits, AnimationPolicy::Reject)
     }
 
     /// Remap targets and their animated weights in one transaction.
@@ -66,10 +66,10 @@ impl Parsed<'_> {
     /// # }
     /// ```
     pub fn remap_animated_morph_targets(&mut self, edits:&[MorphRemap<'_>]) -> Result<(),ReadError> {
-        self.remap(edits,true)
+        self.remap(edits, AnimationPolicy::Remap)
     }
 
-    fn remap(&mut self, edits:&[MorphRemap<'_>], animated:bool) -> Result<(),ReadError> {
+    fn remap(&mut self, edits:&[MorphRemap<'_>], policy: AnimationPolicy) -> Result<(),ReadError> {
         if edits.is_empty() { return Ok(()); }
         let doc = self.document();
         let meshes = array(doc, "meshes")?;
@@ -105,20 +105,20 @@ impl Parsed<'_> {
             }
             structural |= reorder;
             changed |= reorder || old.iter().copied().ne(keep.iter().map(|p| p.1));
-            plans[mesh] = Some((old.len(), reorder, keep));
+            plans[mesh] = Some(SlotPlan { count: old.len(), reorder, keep });
         }
         let nodes = array(doc, "nodes")?;
         let mut overrides = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             let Some(id) = node.get("mesh") else { continue };
-            if let Some((count, reorder, keep)) = plans[index(id, plans.len(), "/nodes/mesh")?] {
+            if let Some(SlotPlan { count, reorder, keep }) = plans[index(id, plans.len(), "/nodes/mesh")?] {
                 check_weights(node, count, reorder)?;
                 if reorder && node.get("weights").is_some() { overrides.push((i, keep)); }
             }
         }
         if structural {
             crate::lane::editable(doc, None)?;
-            Tracks::plan(self,&plans,animated)?.commit(self)?;
+            Tracks::plan(self, &plans, policy)?.commit(self)?;
         }
         if !changed { return Ok(()); }
         let doc = self.document_mut();
@@ -129,7 +129,7 @@ impl Parsed<'_> {
             } else {
                 m["extras"]["targetNames"] = json!(keep.iter().map(|p| p.1).collect::<Vec<_>>());
             }
-            if matches!(plans[mesh], Some((_, true, _))) {
+            if plans[mesh].is_some_and(|plan| plan.reorder) {
                 for p in m["primitives"].as_array_mut().unwrap() { select(p, "targets", keep); }
                 select(m, "weights", keep);
             }
@@ -139,23 +139,68 @@ impl Parsed<'_> {
     }
 }
 
-type SlotPlan<'a> = Option<(usize,bool,&'a [(usize,&'a str)])>;
+#[derive(Clone, Copy)]
+struct SlotPlan<'a> {
+    count: usize,
+    reorder: bool,
+    keep: &'a [(usize, &'a str)],
+}
+
+#[derive(Clone, Copy)]
+enum AnimationPolicy { Reject, Remap }
+
+// Slot names do not affect the binary output. Intern the source width and permutation
+// once per mesh, then reuse a stream across clips and equivalent mesh selections.
+#[derive(Default)]
+struct Outputs {
+    orders: HashMap<(usize, Vec<usize>), usize>,
+    by_mesh: HashMap<usize, usize>,
+    by_source_and_order: BTreeMap<(usize, usize), usize>,
+    streams: crate::Bin<'static>,
+}
+
+impl Outputs {
+    fn resolve(&mut self, file: &Parsed<'_>, source: usize, mesh: usize, plan: SlotPlan<'_>)
+        -> Result<usize, ReadError> {
+        let order = *self.by_mesh.entry(mesh).or_insert_with(|| {
+            let slots = plan.keep.iter().map(|p| p.0).collect();
+            let next = self.orders.len();
+            *self.orders.entry((plan.count, slots)).or_insert(next)
+        });
+        let slot = match self.by_source_and_order.entry((source, order)) {
+            Entry::Occupied(e) => return Ok(*e.get()),
+            Entry::Vacant(e) => e,
+        };
+        // checked_channels establishes the input width for values and both cubic tangents.
+        let accessor = file.accessor(source)?;
+        let n = accessor.count() / plan.count * plan.keep.len();
+        let remaining = file.limits().decoded_bytes.saturating_sub(self.streams.byte_length());
+        crate::budget(n, size_of::<f32>(), remaining)?;
+        let values = accessor.values()?;
+        let view = self.streams.view_f32(n, None, |out| {
+            for (dst, row) in out.chunks_exact_mut(plan.keep.len()).zip(values.chunks_exact(plan.count)) {
+                for (v, &(id, _)) in dst.iter_mut().zip(plan.keep) { *v = row[id]; }
+            }
+        })?;
+        let id = self.streams.accessor(view, crate::Component::F32, crate::Dimensions::Scalar, n, 0)?;
+        Ok(*slot.insert(array(file.document(), "accessors")?.len() + id))
+    }
+}
 
 #[derive(Default)]
 struct Tracks {
     streams: crate::Bin<'static>,
-    animations: Vec<(usize,Value)>,
+    animations: Vec<(usize, Value)>,
 }
 
 impl Tracks {
-    fn plan(file:&Parsed<'_>, plans:&[SlotPlan<'_>], animated:bool) -> Result<Self,ReadError> {
+    fn plan(file: &Parsed<'_>, plans: &[Option<SlotPlan<'_>>], policy: AnimationPolicy)
+        -> Result<Self, ReadError> {
         let doc = file.document();
-        let nodes = array(doc,"nodes")?;
-        let mut tracks = Tracks::default();
-        let mut checks = crate::animation::AnimationChecks::new(file.limits.validation_elements);
-        let mut outputs = std::collections::BTreeMap::new();
-        let mut orders = std::collections::HashMap::new();
-        let mut order_ids = std::collections::HashMap::new();
+        let nodes = array(doc, "nodes")?;
+        let mut animations = Vec::new();
+        let mut checks = crate::animation::AnimationChecks::new(file.limits().validation_elements);
+        let mut outputs = Outputs::default();
         for (i,animation) in array(doc,"animations")?.iter().enumerate() {
             let channels = array(animation,"channels")?;
             let mut selected = Vec::new();
@@ -167,20 +212,21 @@ impl Tracks {
                 if target["path"]!="weights" { continue; }
                 let node = index(&target["node"],nodes.len(),"/animations/channels/target/node")?;
                 let mesh = index(&nodes[node]["mesh"],plans.len(),"/nodes/mesh")?;
-                if let Some((count,true,keep)) = plans[mesh] {
-                    if !animated { return Err(ReadError::Unsupported("animated morph target".into())); }
-                    selected.push((j,mesh,count,keep));
+                if let Some(plan) = plans[mesh].filter(|p| p.reorder) {
+                    if matches!(policy, AnimationPolicy::Reject) { return Err(ReadError::Unsupported("animated morph target".into())); }
+                    selected.push((j, mesh, plan));
                 }
             }
             if selected.is_empty() { continue; }
             let checked = file.checked_channels(i,&mut checks)?;
             let mut copy = animation.clone();
-            let mut changes = std::collections::BTreeMap::new();
+            let mut changes = BTreeMap::new();
             let mut removed = HashSet::new();
+            // Only reuse a sampler slot when no untouched channel still needs it.
             let mut uses = vec![0; array(animation,"samplers")?.len()];
             for c in &checked { uses[c.sampler]+=1; }
-            for &(j,_,_,_) in &selected { uses[checked[j].sampler]-=1; }
-            for (j,mesh,count,keep) in selected {
+            for &(j, _, _) in &selected { uses[checked[j].sampler]-=1; }
+            for (j, mesh, plan) in selected {
                 let channel = &checked[j];
                 let sampler = channel.sampler;
                 let source = &animation["samplers"][sampler];
@@ -188,31 +234,11 @@ impl Tracks {
                     || [channel.input,channel.output].iter().any(|&id| crate::layout::extended(&doc["accessors"][id])) {
                     return Err(ReadError::Unsupported("extended weight track".into()));
                 }
-                if keep.is_empty() {
+                if plan.keep.is_empty() {
                     removed.insert(j);
                     continue;
                 }
-                let order = *order_ids.entry(mesh).or_insert_with(|| {
-                    let slots: Vec<_> = keep.iter().map(|p| p.0).collect();
-                    let next = orders.len();
-                    *orders.entry((count,slots)).or_insert(next)
-                });
-                let output = match outputs.entry((channel.output,order)) {
-                    std::collections::btree_map::Entry::Occupied(e) => *e.get(),
-                    std::collections::btree_map::Entry::Vacant(e) => {
-                        let accessor = file.accessor(channel.output)?;
-                        let n = accessor.count()/count*keep.len();
-                        crate::budget(n,4,file.limits.decoded_bytes.saturating_sub(tracks.streams.byte_length()))?;
-                        let values = accessor.values()?;
-                        let view = tracks.streams.view_f32(n,None,|out| {
-                            for (dst,row) in out.chunks_exact_mut(keep.len()).zip(values.chunks_exact(count)) {
-                                for (v,&(id,_)) in dst.iter_mut().zip(keep) { *v = row[id]; }
-                            }
-                        })?;
-                        let id = tracks.streams.accessor(view,crate::Component::F32,crate::Dimensions::Scalar,n,0)?;
-                        *e.insert(array(doc,"accessors")?.len()+id)
-                    }
-                };
+                let output = outputs.resolve(file, channel.output, mesh, plan)?;
                 let id = *changes.entry((sampler,output)).or_insert_with(|| {
                     let id = if uses[sampler]==0 {
                         uses[sampler]=1;
@@ -232,12 +258,16 @@ impl Tracks {
             }
             if !removed.is_empty() {
                 let table = copy["channels"].as_array_mut().unwrap();
-                *table = std::mem::take(table).into_iter().enumerate()
-                    .filter_map(|(id,c)| (!removed.contains(&id)).then_some(c)).collect();
+                let mut original = 0;
+                table.retain(|_| {
+                    let keep = !removed.contains(&original);
+                    original += 1;
+                    keep
+                });
             }
-            tracks.animations.push((i,copy));
+            animations.push((i, copy));
         }
-        Ok(tracks)
+        Ok(Self { streams: outputs.streams, animations })
     }
 
     fn commit(self, file:&mut Parsed<'_>) -> Result<(),ReadError> {

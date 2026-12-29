@@ -3,47 +3,18 @@
 
 //! Check embedded storage, geometry and scene references.
 
-use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT, JOINT_CAPACITY, mode};
+use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, JOINT_CAPACITY, mode};
 use std::collections::BTreeSet;
 use serde_json::Value;
-use crate::{Accessor, Parsed, ReadError, invalid, accessor::{byte_field, number}};
+use crate::{Accessor, Parsed, ReadError, Result, invalid, document::{byte_field, number}};
 
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::document::{array, index};
 
-use crate::scene::{array, index};
+#[path = "checked.rs"]
+pub(crate) mod checked;
 
 fn field<'a>(v: &Value, a: &'a [Accessor<'a>], path: &str) -> Result<&'a Accessor<'a>> {
     Ok(&a[index(v, a.len(), path)?])
-}
-
-pub(crate) fn validate_layout(doc: &Value, a: &Value, path: &str) -> Result<()> {
-    let aligned = |info: &Value, size: usize, sparse: bool| -> Result<()> {
-        let v = number(&info["bufferView"], "bufferView")?;
-        let view = &doc["bufferViews"][v];
-        let offset = byte_field(info, "byteOffset")?;
-        let start = byte_field(view, "byteOffset")?;
-        if !offset.is_multiple_of(size) || !start.is_multiple_of(size) {
-            return Err(invalid(path, "misaligned accessor"));
-        }
-        if sparse && (view.get("byteStride").is_some() || view.get("target").is_some()) {
-            return Err(invalid(path, "sparse bufferView must be tightly packed with no target"));
-        }
-        Ok(())
-    };
-    let component = |v: &Value| match v["componentType"].as_u64() {
-        Some(BYTE | UNSIGNED_BYTE) => 1,
-        Some(SHORT | UNSIGNED_SHORT) => 2,
-        _ => 4,
-    };
-    if a.get("bufferView").is_some() { aligned(a, component(a), false)?; }
-    if let Some(s) = a.get("sparse") {
-        aligned(&s["indices"], component(&s["indices"]), true)?;
-        aligned(&s["values"], component(a), true)?;
-    }
-    if a.get("bufferView").is_none() && a.get("sparse").is_none() {
-        return Err(invalid(path, "unbacked accessor"));
-    }
-    Ok(())
 }
 
 fn bounds(a: &Value, width: usize, path: &str) -> Result<()> {
@@ -162,7 +133,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
     }
     let corners = if let Some(id) = p.get("indices") {
         let a = field(id, accessors, &format!("{path}/indices"))?;
-        if a.has_base() && a.stride() != crate::accessor::size_of(a.component_type())? {
+        if a.has_base() && a.stride() != crate::layout::size_of(a.component_type())? {
             return Err(invalid(format!("{path}/indices"), "expected packed indices"));
         }
         crate::geometry::indices(a, n, &format!("{path}/indices"), None)?;
@@ -209,7 +180,7 @@ impl<'a> Parsed<'a> {
     /// Run [Self::validate] and retain the resolved table. Storage is proportional to accessor count.
     /// Repeated primitive reads reuse the table without copying the BIN.
     pub fn checked_geometry(&self) -> Result<crate::CheckedGeometry<'_>> {
-        self.limits.validation(self.document(), true)?;
+        self.limits().validation(self.document(), true)?;
         let accessors = self.storage()?;
         let doc = self.document();
         let palettes = hierarchy(self, &accessors)?;
@@ -220,7 +191,7 @@ impl<'a> Parsed<'a> {
     /// Check the embedded buffer, every view and accessor, including sparse indices and
     /// mesh attribute references. Suitable before passing the document to a separate schema reader.
     pub fn validate_storage(&self) -> Result<()> {
-        self.limits.validation(self.document(), false)?;
+        self.limits().validation(self.document(), false)?;
         self.storage().map(drop)
     }
 
@@ -248,7 +219,7 @@ impl<'a> Parsed<'a> {
         let mut accessors = Vec::new();
         for (i, a) in array(doc, "accessors")?.iter().enumerate() {
             let path = format!("/accessors/{i}");
-            validate_layout(doc, a, &path).map_err(|e| match e {
+            crate::layout::validate_layout(doc, a, &path).map_err(|e| match e {
                 ReadError::Malformed(reason) => invalid(&path, reason),
                 e => e,
             })?;

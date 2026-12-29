@@ -150,8 +150,55 @@ fn formats_and_rebasing_are_checked_before_writes() {
 #[test]
 fn required_extensions_prevent_geometry_changes() {
     let mut p = sample::triangle();
+    p.document_mut()["accessors"][0]["extensions"] = json!({"VENDOR_opaque":{}});
+    assert!(matches!(p.check_position_edit(0), Err(ReadError::Unsupported(_))));
+    let mut p = sample::triangle();
     p.document_mut()["extensionsRequired"] = json!(["VENDOR_opaque"]);
     let mut output = Vec::new();
     assert!(matches!(p.write_positions(0, &[[0.;3];3], &mut output), Err(ReadError::Unsupported(_))));
     assert!(output.is_empty());
+}
+
+#[test]
+fn an_absent_buffer_is_distinct_from_an_empty_table() {
+    for (field, valid) in [("", true), (r#","buffers":[]"#, false), (r#","buffers":null"#, false)] {
+        let json = format!(r#"{{"asset":{{"version":"2.0"}}{field}}}"#);
+        let bytes = inlay::glb::Frame::new(&json, &[]).unwrap().to_vec();
+        assert_eq!(Parsed::of(&bytes).is_ok(), valid);
+        assert_eq!(GeometryReader::of(&bytes).is_ok(), valid);
+        #[cfg(feature = "editable")]
+        assert_eq!(inlay::Editable::of(&bytes).is_ok(), valid);
+    }
+}
+
+#[test]
+fn two_misaligned_offsets_do_not_make_a_valid_position_stream() {
+    // The first float is at byte 4. Neither the view nor the accessor is aligned.
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":40}],
+        "bufferViews":[{"buffer":0,"byteOffset":2,"byteLength":38}],
+        "accessors":[{"bufferView":0,"byteOffset":2,"componentType":Component::F32 as u32,"type":"VEC3","count":3}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]});
+    let bytes = inlay::glb::Frame::new(&doc.to_string(), &[0;40]).unwrap().to_vec();
+    let file = Parsed::of(&bytes).unwrap();
+    assert!(file.validate_storage().is_err());
+    assert!(file.check_position_edit(0).is_err());
+    assert!(file.positions(0).is_err());
+    assert!(file.visit_positions(0, 0, |_, _| Ok(())).is_err());
+    assert!(file.triangles(0).is_err());
+    assert!(GeometryReader::of(&bytes).unwrap().positions(0).is_err());
+}
+
+#[test]
+fn component_diagnostics_identify_the_accessor_and_sparse_field() {
+    let mut file = sample::triangle();
+    file.append_position_morph(0, "raise", 0., &[[1.;3], [0.;3], [0.;3]]).unwrap();
+    let id = file.document()["accessors"].as_array().unwrap().len()-1;
+    for field in ["/sparse/indices/componentType", "/componentType"] {
+        let pointer = format!("/accessors/{id}{field}");
+        let component = file.document_mut().pointer_mut(&pointer).unwrap();
+        let original = std::mem::replace(component, json!(9999));
+        assert!(matches!(file.validate_storage(), Err(ReadError::Invalid {path,reason})
+            if path == pointer && reason.contains("9999")));
+        *file.document_mut().pointer_mut(&pointer).unwrap() = original;
+    }
 }

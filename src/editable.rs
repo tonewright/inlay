@@ -5,10 +5,8 @@
 //! Enabled by the default `editable` feature. The value type and traits below come from sonic-rs.
 
 use std::{borrow::Cow, io::Write};
-use crate::{ReadError, glb::Frame, parsed::{parts, check_header}};
+use crate::{ReadError, Result, glb::{Frame, parts}, document::check_header};
 pub use sonic_rs::{Value, JsonValueTrait, JsonContainerTrait, JsonValueMutTrait, json};
-
-type Result<T> = std::result::Result<T, ReadError>;
 
 /// An eagerly parsed, mutable JSON tree with a borrowed BIN.
 ///
@@ -97,12 +95,14 @@ fn unique<'a>(parent: &'a Value, field: &str, path: &str) -> Result<Option<&'a V
 fn check(document: &Value, size: usize) -> Result<()> {
     let asset = unique(document, "asset", "/asset")?.ok_or_else(|| crate::invalid("/asset", "missing asset"))?;
     let version = unique(asset, "version", "/asset/version")?.and_then(|v| v.as_str());
-    let buffers = unique(document, "buffers", "/buffers")?;
-    let embedded = match buffers.and_then(|v| v.as_array()) {
-        Some(b) if b.len() == 1 && b[0].get("uri").is_none() => {
-            Some(unique(&b[0], "byteLength", "/buffers/0/byteLength")?.and_then(|n| n.as_u64()))
-        }
-        _ => None,
+    use crate::document::Buffer;
+    let buffer = match unique(document, "buffers", "/buffers")? {
+        None => Buffer::Absent,
+        Some(value) => match value.as_array() {
+            Some(b) if b.len() == 1 && b[0].get("uri").is_none() =>
+                Buffer::Embedded(unique(&b[0], "byteLength", "/buffers/0/byteLength")?.and_then(|n| n.as_u64())),
+            _ => Buffer::Unsupported,
+        },
     };
-    check_header(version, buffers.is_some(), embedded, size)
+    check_header(version, buffer, size).map(drop)
 }

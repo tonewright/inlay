@@ -3,12 +3,10 @@
 
 //! Read geometry without allocating an editable JSON tree.
 
-use crate::format::{FLOAT, mode};
+use crate::format::mode;
 use std::collections::BTreeMap;
 use serde::Deserialize;
-use crate::{Accessor, ReadError, invalid, layout::{Descriptor, Object, View, Views}};
-
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{Accessor, ReadError, Result, invalid, layout::{Descriptor, Object, View, Views}};
 
 /// Read-only mesh and accessor index over a borrowed GLB.
 ///
@@ -33,8 +31,8 @@ pub struct GeometryReader<'a> {
 #[serde(rename_all = "camelCase")]
 struct Index {
     asset: Object<Asset>,
-    #[serde(default)]
-    buffers: Vec<Object<Buffer>>,
+    #[serde(default, deserialize_with = "crate::layout::present")]
+    buffers: Option<Vec<Object<Buffer>>>,
     #[serde(default)]
     buffer_views: Vec<Object<View>>,
     #[serde(default)]
@@ -94,17 +92,18 @@ impl<'a> GeometryReader<'a> {
 
     /// Apply the padded JSON byte limit before parsing. Geometry readers retain the output budget.
     pub fn of_with_limits(bytes: &'a [u8], limits: crate::Limits) -> Result<Self> {
-        let (json, bin) = crate::parsed::parts(bytes)?;
+        let (json, bin) = crate::glb::parts(bytes)?;
         limits.json(json)?;
         let Object(index) = serde_json::from_slice::<Object<Index>>(json).map_err(|e| ReadError::Malformed(e.to_string()))?;
-        if index.asset.version != "2.0" {
-            return Err(ReadError::Unsupported("asset version other than 2.0".into()));
-        }
-        let bin = match &index.buffers[..] {
-            [] if bin.is_empty() && index.buffer_views.is_empty() => bin,
-            [b] if b.uri.is_none() && crate::glb::matches_bin_length(b.size as u64, bin.len()) => &bin[..b.size],
-            _ => return Err(invalid("/buffers", "expected one embedded buffer matching BIN")),
+        use crate::document::Buffer as Declaration;
+        let buffer = match index.buffers.as_deref() {
+            None if index.buffer_views.is_empty() => Declaration::Absent,
+            None => return Err(invalid("/buffers", "buffer views require an embedded buffer")),
+            Some([b]) if b.uri.is_none() => Declaration::Embedded(Some(b.size as u64)),
+            _ => Declaration::Unsupported,
         };
+        let size = crate::document::check_header(Some(&index.asset.version), buffer, bin.len())?;
+        let bin = &bin[..size];
         Ok(Self { limits, index, bin })
     }
 
@@ -140,7 +139,7 @@ impl<'a> GeometryReader<'a> {
     /// Read dense, finite mesh-local float32 positions in primitive order.
     pub fn positions(&self, mesh: usize) -> Result<Vec<[f32; 3]>> {
         let count = self.primitives(mesh)?.len();
-        crate::positions::decode(count, |i| self.attribute(mesh, i, "POSITION"))
+        crate::geometry::decode_positions(count, |i| self.attribute(mesh, i, "POSITION"))
     }
 
     /// Read unsigned corner indices for an indexed triangle primitive. Check winding-order counts and vertex range.
@@ -163,10 +162,7 @@ impl<'a> GeometryReader<'a> {
         let id = p.targets.get(target).and_then(|t| t.position)
             .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/targets/{target}"), "missing POSITION"))?;
         let a = self.accessor(id)?;
-        if a.component_type() != FLOAT || a.width() != 3 || a.count() != self.attribute(mesh, primitive, "POSITION")?.count() {
-            return Err(invalid(format!("/accessors/{id}"), "invalid morph data"));
-        }
-        a.check_finite()?;
+        a.check_morph(self.attribute(mesh, primitive, "POSITION")?.count(), || format!("/accessors/{id}"))?;
         Ok(a)
     }
 }

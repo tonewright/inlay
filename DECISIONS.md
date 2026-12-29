@@ -1,6 +1,6 @@
 # Documentation index
 
-**Inlay 0.11 · 2026-12-28.** Start with the [README](README.md) for installation and a position edit. Run `cargo doc --locked --no-deps --open` for the API reference.
+**Inlay 0.11 · 2026-12-29.** Start with the [README](README.md) for installation and a position edit. Run `cargo doc --locked --no-deps --open` for the API reference.
 
 ## Using Inlay
 
@@ -20,6 +20,7 @@
 
 ## Maintaining Inlay
 
+- [Module responsibilities](docs/BOUNDARIES.md#code-organization)
 - [Contribution and verification](CONTRIBUTING.md)
 - [Dependency choices](docs/DEPENDENCIES.md) and [source credits](docs/PROVENANCE.md)
 - [Compatibility and releases](RELEASING.md)

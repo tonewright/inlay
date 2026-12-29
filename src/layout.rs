@@ -6,17 +6,9 @@
 use std::ops::Range;
 use serde::{Deserialize, Deserializer, de::{Visitor, MapAccess, value::MapAccessDeserializer}};
 use serde_json::Value;
-use crate::ReadError;
+use crate::{ReadError, Result};
 
-pub(crate) fn number(v: &Value, what: &str) -> Result<usize> {
-    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} is not a number")))
-}
-
-pub(crate) fn byte_field(value: &Value, key: &str) -> Result<usize> {
-    value.get(key).map_or(Ok(0), |v| number(v, key))
-}
-
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{invalid, document::{number, byte_field}};
 
 // Absent optional fields use their defaults. Explicit null is invalid for these numeric records.
 pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
@@ -178,4 +170,47 @@ pub(crate) fn extended(a: &Value) -> bool {
     a.get("extensions").is_some() || a.get("sparse").is_some_and(|s|
                 s.get("extensions").is_some() || s["indices"].get("extensions").is_some()
                 || s["values"].get("extensions").is_some())
+}
+
+pub(crate) fn size_of(component: u64) -> Result<usize> {
+    crate::Component::try_from(component).map(crate::Component::bytes)
+}
+
+pub(crate) fn element_size(a: &Value) -> Result<usize> {
+    Ok(size_of(a["componentType"].as_u64().unwrap_or(0))? * width_of(a["type"].as_str().unwrap_or(""))?)
+}
+
+pub(crate) fn validate_layout(doc: &Value, a: &Value, path: &str) -> Result<()> {
+    let aligned = |info: &Value, size: usize, sparse: bool| -> Result<()> {
+        let v = number(&info["bufferView"], "bufferView")?;
+        let view = &doc["bufferViews"][v];
+        let offset = byte_field(info, "byteOffset")?;
+        let start = byte_field(view, "byteOffset")?;
+        if !offset.is_multiple_of(size) || !start.is_multiple_of(size) {
+            return Err(invalid(path, "misaligned accessor"));
+        }
+        if sparse && (view.get("byteStride").is_some() || view.get("target").is_some()) {
+            return Err(invalid(path, "sparse bufferView must be tightly packed with no target"));
+        }
+        Ok(())
+    };
+    let component = |v: &Value, suffix: &str| {
+        let code = &v["componentType"];
+        code.as_u64().and_then(|n| size_of(n).ok())
+            .ok_or_else(|| invalid(format!("{path}{suffix}/componentType"), format!("invalid component {code}")))
+    };
+    if a.get("bufferView").is_some() { aligned(a, component(a, "")?, false)?; }
+    if let Some(s) = a.get("sparse") {
+        aligned(&s["indices"], component(&s["indices"], "/sparse/indices")?, true)?;
+        aligned(&s["values"], component(a, "")?, true)?;
+    }
+    if a.get("bufferView").is_none() && a.get("sparse").is_none() {
+        return Err(invalid(path, "unbacked accessor"));
+    }
+    Ok(())
+}
+
+// Both the view and the accessor must start on a four-byte boundary.
+pub(crate) fn vertex_aligned(start: usize, offset: usize, stride: usize) -> bool {
+    start.is_multiple_of(4) && offset.is_multiple_of(4) && stride.is_multiple_of(4)
 }

@@ -1,6 +1,6 @@
 # What Inlay checks
 
-**Inlay 0.11 · 2026-12-28.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
+**Inlay 0.11 · 2026-12-29.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
 | Task | Inlay | Your application |
 | --- | --- | --- |
@@ -30,11 +30,16 @@ and [editing guarantees](FORMAT.md#editing-and-fidelity) for the bytes each oper
 
 ## Code organization
 
-- `format`, `layout`, `chunk` and `glb` define component sizes, byte ranges, storage and framing.
-- `Accessor` decodes one stream. `Bin` builds aligned views and owns reference relocation.
-- `Parsed` pairs a document with its BIN. Its writers share the checks for appending new streams.
-- `lane` checks exclusive storage. Skin and position editors plan replacements before changing bytes.
-- `remap` selects morph slots. It uses the animation reader to check affected clips and stages outputs before committing the edit.
+| Responsibility | Owner |
+| --- | --- |
+| GLB headers, chunk lengths and padding | `glb` reads and writes the frame. `chunk` provides contiguous and segmented BIN views. |
+| Document fields and storage layout | `document` checks JSON fields and the embedded buffer declaration. `layout` resolves ranges and alignment. |
+| Geometry reads | `Accessor` decodes one stream. `geometry` combines streams for both `GeometryReader` and `Parsed`. |
+| Validation | `validate` builds a `CheckedGeometry` index only after checking storage, meshes and the node hierarchy. |
+| Assembly | `Bin` owns the view and accessor tables and relocates references. `Payload` holds just the bytes. `Glb` caches the finished JSON. |
+| Edits | `Parsed` owns cache invalidation and appends staged streams. A BIN-only edit retains the original JSON spelling. |
+| Shared storage | `lane` checks for overlaps. Each editor decides which references it can safely change. |
+| Morph remapping | `remap` selects slots and stages changes to checked animation channels. Equivalent slot orders can share an output stream. |
 
 The public entry points are [listed by task](../README.md). Edit plans and storage indexes are private to the operation.
 

@@ -14,6 +14,9 @@ use serde_json::{json, Map, Value};
 
 use crate::{Component, Dimensions, ReadError, invalid};
 use crate::chunk::{Chunk, Piece};
+use crate::Payload;
+#[path="payload.rs"]
+pub(crate) mod payload;
 
 /// Unsigned 8-bit components.
 pub const UNSIGNED_BYTE: u32 = Component::U8 as u32;
@@ -51,18 +54,30 @@ pub enum JointWidth {
     Narrowest,
 }
 
+// New builders use the shortest f32 spelling. Existing document edits keep the
+// established JSON conversion, including signed bounds from the original dense rows.
+pub(crate) enum MorphBounds {
+    Shortest,
+    Sparse,
+    Dense([f32; 3], [f32; 3]),
+}
+
+pub(crate) struct Streams<'a> {
+    pub views: Vec<Value>,
+    pub accessors: Vec<Value>,
+    pub data: Payload<'a>,
+}
+
 #[derive(Default)]
 /// A builder for aligned buffer views and their glTF accessor records.
 pub struct Bin<'a> {
-    words: Vec<u32>,
-    done: Vec<Piece<'a>>,
-    before: usize,
-    pub(crate) attached: Vec<bool>,
-    pub(crate) omitted_view_extensions: bool,
+    data: Payload<'a>,
+    attached: Vec<bool>,
+    omitted_view_extensions: bool,
     /// Buffer view records in output order.
-    pub(crate) views: Vec<Value>,
+    views: Vec<Value>,
     /// Accessor records in output order.
-    pub(crate) accessors: Vec<Value>,
+    accessors: Vec<Value>,
 }
 
 impl<'a> Bin<'a> {
@@ -87,58 +102,25 @@ impl<'a> Bin<'a> {
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ReadError> {
         self.room(bytes)?;
-        self.words.try_reserve(bytes.div_ceil(4)).map_err(|e| invalid("/buffers", e.to_string()))
+        self.data.words.try_reserve(bytes.div_ceil(4)).map_err(|e| invalid("/buffers", e.to_string()))
     }
 
-    /// The chunk's length in bytes.
-    pub fn byte_length(&self) -> usize {
-        self.before + self.words.len() * 4
-    }
+    /// The chunk's length in bytes, including padding.
+    pub fn byte_length(&self) -> usize { self.data.byte_length() }
 
     /// Iterate over binary segments and their padding in file order.
-    pub fn pieces(&self) -> impl Iterator<Item = &[u8]> {
-        self.done.iter().flat_map(Piece::padded).chain(std::iter::once(bytemuck::cast_slice(&self.words)))
-    }
+    pub fn pieces(&self) -> impl Iterator<Item = &[u8]> { self.data.pieces() }
 
     /// Finish the binary chunk without copying any borrowed data.
-    pub fn into_pieces(mut self) -> Vec<Piece<'a>> {
-        self.seal();
-        self.done
-    }
+    pub fn into_pieces(self) -> Vec<Piece<'a>> { self.data.into_pieces() }
 
     /// Borrow the current binary pieces while the builder stays alive.
-    pub fn lent(&self) -> Vec<Piece<'_>> {
-        self.done.iter().map(Piece::lent).chain(std::iter::once(Piece::Words(Cow::Borrowed(&self.words[..])))).collect()
-    }
+    pub fn lent(&self) -> Vec<Piece<'_>> { self.data.lent() }
 
     /// Copy borrowed segments and move owned segments into an independent builder.
     pub fn into_owned(self) -> Bin<'static> {
-        let done = self
-            .done
-            .into_iter()
-            .map(|piece| match piece {
-                Piece::Words(words) => Piece::Words(Cow::Owned(words.into_owned())),
-                Piece::Bytes(bytes) => Piece::Bytes(Cow::Owned(bytes.into_owned())),
-            })
-            .collect();
-        Bin { words: self.words, done, before: self.before, attached: self.attached,
+        Bin { data: self.data.into_owned(), attached: self.attached,
             omitted_view_extensions: self.omitted_view_extensions, views: self.views, accessors: self.accessors }
-    }
-
-    pub(crate) fn without_tables(self) -> Self {
-        Self { words:self.words, done:self.done, before:self.before, ..Default::default() }
-    }
-
-    fn offset(&self) -> usize {
-        self.byte_length()
-    }
-
-    fn seal(&mut self) {
-        if !self.words.is_empty() {
-            let words = std::mem::take(&mut self.words);
-            self.before += words.len() * 4;
-            self.done.push(Piece::Words(Cow::Owned(words)));
-        }
     }
 
     fn grow(&mut self, bytes: usize, target: Option<u32>) -> Result<&mut [u32], ReadError> {
@@ -146,19 +128,19 @@ impl<'a> Bin<'a> {
             return Err(invalid("/bufferViews", "empty view or invalid target"));
         }
         self.reserve(bytes)?;
-        let at = self.words.len();
-        self.words.resize(at + bytes.div_ceil(4), 0);
-        Ok(&mut self.words[at..])
+        let at = self.data.words.len();
+        self.data.words.resize(at + bytes.div_ceil(4), 0);
+        Ok(&mut self.data.words[at..])
     }
 
     /// Fill a nonempty view of finite floats. Invalid data leaves the view table unchanged.
     pub fn view_f32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [f32])) -> Result<usize, ReadError> {
-        let offset = self.offset();
-        let start = self.words.len();
+        let offset = self.byte_length();
+        let start = self.data.words.len();
         let raw = bytemuck::cast_slice_mut::<_, f32>(self.grow(count.saturating_mul(4), target)?);
         fill(raw);
         if raw.iter().any(|v| !v.is_finite()) {
-            self.words.truncate(start);
+            self.data.words.truncate(start);
             return Err(invalid("/bufferViews", "nonfinite float"));
         }
         Ok(self.push_view(offset, count * 4, target))
@@ -166,14 +148,14 @@ impl<'a> Bin<'a> {
 
     /// Fill a nonempty view of u32 components. Reject invalid targets and oversized views.
     pub fn view_u32(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u32])) -> Result<usize, ReadError> {
-        let offset = self.offset();
+        let offset = self.byte_length();
         fill(self.grow(count.saturating_mul(4), target)?);
         Ok(self.push_view(offset, count * 4, target))
     }
 
     /// Fill a nonempty view of u16 components. Pad the payload to four bytes.
     pub fn view_u16(&mut self, count: usize, target: Option<u32>, fill: impl FnOnce(&mut [u16])) -> Result<usize, ReadError> {
-        let offset = self.offset();
+        let offset = self.byte_length();
         let words = self.grow(count.saturating_mul(2), target)?;
         fill(&mut bytemuck::cast_slice_mut::<_, u16>(words)[..count]);
         Ok(self.push_view(offset, count * 2, target))
@@ -183,10 +165,10 @@ impl<'a> Bin<'a> {
     pub fn raw(&mut self, data: &'a [u8]) -> Result<usize, ReadError> {
         if data.is_empty() { return Err(invalid("/bufferViews", "empty view")); }
         self.room(data.len())?;
-        let offset = self.offset();
-        self.seal();
-        self.before += data.len().next_multiple_of(4);
-        self.done.push(Piece::Bytes(Cow::Borrowed(data)));
+        let offset = self.byte_length();
+        self.data.seal();
+        self.data.before += data.len().next_multiple_of(4);
+        self.data.done.push(Piece::Bytes(Cow::Borrowed(data)));
         Ok(self.push_view(offset, data.len(), None))
     }
 
@@ -196,12 +178,24 @@ impl<'a> Bin<'a> {
     pub fn copied_view(&mut self, document: &Value, bytes: impl Into<Chunk<'a>>, at: usize) -> Option<usize> {
         let data = view_data(document, bytes.into(), at)?;
         let view = &document["bufferViews"][at];
-        let made = self.raw(data).ok()?;
+        self.import_view(view, data).ok()
+    }
+
+    fn import_view(&mut self, view: &Value, data: &'a [u8]) -> Result<usize, ReadError> {
+        let made = self.raw(data)?;
         self.omitted_view_extensions |= view.get("extensions").is_some();
         for key in ["byteStride", "target"] {
             if let Some(v) = view.get(key) { self.views[made][key] = v.clone(); }
         }
-        Some(made)
+        Ok(made)
+    }
+
+    pub(crate) fn import_mesh_view(&mut self, view: &Value, data: &'a [u8]) -> Result<(), ReadError> {
+        let id = self.import_view(view, data)?;
+        for key in ["name", "extras"] {
+            if let Some(value) = view.get(key) { self.views[id][key] = value.clone(); }
+        }
+        Ok(())
     }
 
     /// Set the byte stride of a new vertex view before attaching accessors.
@@ -328,7 +322,7 @@ impl<'a> Bin<'a> {
     /// Sets an accessor's bounds, which glTF requires of `POSITION` and animation inputs.
     pub fn bound(&mut self, accessor: usize, min: &[f32], max: &[f32]) -> Result<(), ReadError> {
         let a = self.accessors.get(accessor).ok_or_else(|| invalid("/accessors", "missing accessor"))?;
-        let width = crate::accessor::width_of(a["type"].as_str().unwrap_or(""))?;
+        let width = crate::layout::width_of(a["type"].as_str().unwrap_or(""))?;
         if min.len() != width || max.len() != width || min.iter().zip(max).any(|(x,y)| !x.is_finite() || !y.is_finite() || x > y) {
             return Err(invalid(format!("/accessors/{accessor}"), "invalid bounds"));
         }
@@ -347,12 +341,11 @@ impl<'a> Bin<'a> {
     /// unsigned width that fits the largest stored index, without changing row order.
     pub fn morph_with_encoding(&mut self, vertices:usize, moved:&[(u32,[f32;3])],
         encoding:crate::MorphIndices) -> Result<usize,ReadError> {
-        self.encode_morph(vertices, moved, encoding)?;
-        Ok(self.accessors.len() - 1)
+        self.encode_morph(vertices, moved, encoding, MorphBounds::Shortest)
     }
 
     pub(crate) fn encode_morph(&mut self, vertices:usize, moved:&[(u32,[f32;3])],
-        encoding:crate::MorphIndices) -> Result<([f32;3],[f32;3]),ReadError> {
+        encoding:crate::MorphIndices, bounds: MorphBounds) -> Result<usize,ReadError> {
         if moved.is_empty() || vertices > u32::MAX as usize || moved.windows(2).any(|w| w[0].0 >= w[1].0)
             || moved.iter().any(|(i, v)| *i as usize >= vertices || v.iter().any(|x| !x.is_finite())) {
             return Err(invalid("/sparse", "expected finite, strictly increasing in-range deltas"));
@@ -362,7 +355,7 @@ impl<'a> Bin<'a> {
         let component = match width { 1 => UNSIGNED_BYTE, 2 => UNSIGNED_SHORT, _ => UNSIGNED_INT };
         let bytes = moved.len().saturating_mul(width);
         self.reserve(moved.len().saturating_mul(F32_VEC3_BYTES).saturating_add(bytes.saturating_add(3) & !3))?;
-        let offset = self.offset();
+        let offset = self.byte_length();
         let indices = match width {
             1 => {
                 let out = bytemuck::cast_slice_mut::<_,u8>(self.grow(bytes,None)?);
@@ -380,29 +373,40 @@ impl<'a> Bin<'a> {
         let mut min = if every { [f32::INFINITY; 3] } else { [0.0f32; 3] };
         let mut max = if every { [f32::NEG_INFINITY; 3] } else { [0.0f32; 3] };
         let values = self.view_f32(moved.len() * 3, None, |out| {
-            for (slot, (_, delta)) in out.as_chunks_mut::<3>().0.iter_mut().zip(moved) {
-                slot.copy_from_slice(delta);
+            let rows = out.as_chunks_mut::<3>().0.iter_mut().zip(moved);
+            if matches!(bounds, MorphBounds::Dense(..)) {
+                // The input pass already included the omitted zero rows in its extrema.
+                for (slot, (_, delta)) in rows { *slot = *delta; }
+                return;
+            }
+            for (slot, (_, delta)) in rows {
+                *slot = *delta;
                 for axis in 0..3 {
                     min[axis] = min[axis].min(delta[axis]);
                     max[axis] = max[axis].max(delta[axis]);
                 }
             }
         })?;
+        let (min, max) = match bounds {
+            MorphBounds::Shortest => (numbers(&min)?, numbers(&max)?),
+            MorphBounds::Sparse => (json!(min), json!(max)),
+            MorphBounds::Dense(low, high) => (json!(low), json!(high)),
+        };
         self.attached[indices] = true;
         self.attached[values] = true;
         self.accessors.push(json!({
             "componentType": FLOAT,
             "count": vertices,
             "type": "VEC3",
-            "min": numbers(&min)?,
-            "max": numbers(&max)?,
+            "min": min,
+            "max": max,
             "sparse": {
                 "count": moved.len(),
                 "indices": { "bufferView": indices, "componentType": component },
                 "values": { "bufferView": values },
             },
         }));
-        Ok((min,max))
+        Ok(self.accessors.len() - 1)
     }
 
     /// Borrow an accessor and its views from a source model, retaining sparse references
@@ -411,15 +415,22 @@ impl<'a> Bin<'a> {
     pub fn copy_accessor(&mut self, document: &Value, bytes: Chunk<'a>, index: usize,
         views: &mut std::collections::HashMap<usize, usize>) -> Result<usize, ReadError> {
         crate::Accessor::of(document, bytes, index)?;
-        let mut a = document["accessors"][index].clone();
+        self.import_accessor(&document["accessors"][index], |bin, old| {
+            match views.entry(old) {
+                std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
+                std::collections::hash_map::Entry::Vacant(e) =>
+                    Some(*e.insert(bin.copied_view(document, bytes, old)?)),
+            }
+        })
+    }
+
+    pub(crate) fn import_accessor(&mut self, source: &Value,
+        mut resolve: impl FnMut(&mut Self, usize) -> Option<usize>) -> Result<usize, ReadError> {
+        let mut a = source.clone();
         for path in ["/bufferView", "/sparse/indices/bufferView", "/sparse/values/bufferView"] {
             if let Some(v) = a.pointer_mut(path) {
-                let old = crate::accessor::number(v, "bufferView")?;
-                let new = match views.entry(old) {
-                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                    std::collections::hash_map::Entry::Vacant(e) => *e.insert(self.copied_view(document, bytes, old)
-                        .ok_or_else(|| invalid(path, "cannot copy view"))?),
-                };
+                let old = crate::document::number(v, "bufferView")?;
+                let new = resolve(self, old).ok_or_else(|| invalid(path, "cannot copy view"))?;
                 *self.attached.get_mut(new).ok_or_else(|| invalid(path, "invalid view map"))? = true;
                 *v = json!(new);
             }
@@ -428,17 +439,29 @@ impl<'a> Bin<'a> {
         Ok(self.accessors.len() - 1)
     }
 
+    // Keep metadata and explicit defaults while replacing the storage of a dense stream.
+    pub(crate) fn redirected_accessor(&mut self, source: &Value, view: usize, component: Component,
+        kind: Dimensions, count: usize) -> Result<(), ReadError> {
+        let id = self.accessor(view, component, kind, count, 0)?;
+        let mut a = source.clone();
+        a["bufferView"] = json!(view);
+        a["byteOffset"] = json!(0);
+        a["componentType"] = json!(component as u32);
+        self.accessors[id] = a;
+        Ok(())
+    }
+
     /// Append `part` without copying its binary data. Return the base accessor index.
     /// Use [Self::append_mesh] to update a single mesh’s references in the same operation.
     pub fn append(&mut self, mut part: Bin<'a>) -> Result<usize, ReadError> {
         self.room(part.byte_length())?;
-        self.seal();
-        let (bytes, views, accessors) = (self.before, self.views.len(), self.accessors.len());
+        self.data.seal();
+        let (bytes, views, accessors) = (self.data.before, self.views.len(), self.accessors.len());
         part.relocate(bytes, views);
-        self.before += part.byte_length();
-        self.done.extend(part.done);
-        if !part.words.is_empty() {
-            self.done.push(Piece::Words(Cow::Owned(part.words)));
+        self.data.before += part.byte_length();
+        self.data.done.extend(part.data.done);
+        if !part.data.words.is_empty() {
+            self.data.done.push(Piece::Words(Cow::Owned(part.data.words)));
         }
         self.omitted_view_extensions |= part.omitted_view_extensions;
         self.attached.extend(part.attached);
@@ -447,7 +470,13 @@ impl<'a> Bin<'a> {
         Ok(accessors)
     }
 
-    pub(crate) fn relocate(&mut self, bytes:usize, views:usize) {
+    // Transfer the relocated tables and their bytes together. Only the builder can change view IDs.
+    pub(crate) fn into_streams(mut self, bytes: usize, views: usize) -> Streams<'a> {
+        self.relocate(bytes, views);
+        Streams { views: self.views, accessors: self.accessors, data: self.data }
+    }
+
+    fn relocate(&mut self, bytes:usize, views:usize) {
         for view in &mut self.views {
             view["byteOffset"] = json!(view["byteOffset"].as_u64().unwrap_or(0) as usize + bytes);
         }
@@ -489,21 +518,10 @@ pub(crate) use rebase::shifts;
 
 pub(crate) fn view_data<'a>(document: &Value, bytes: Chunk<'a>, at: usize) -> Option<&'a [u8]> {
     let view = document["bufferViews"].get(at)?;
-    let start = crate::accessor::byte_field(view, "byteOffset").ok()?;
-    let length = usize::try_from(view["byteLength"].as_u64()?).ok()?;
-    if view["buffer"] != 0 || view.get("target").is_some_and(|v| v != ARRAY_BUFFER && v != ELEMENT_ARRAY_BUFFER) {
+    if view["buffer"] != 0 || document["buffers"][0].get("uri").is_some()
+        || view.get("target").is_some_and(|v| v != ARRAY_BUFFER && v != ELEMENT_ARRAY_BUFFER)
+        || (view["target"] == ELEMENT_ARRAY_BUFFER && view.get("byteStride").is_some()) {
         return None;
     }
-    if let Some(stride) = view.get("byteStride") {
-        let stride = usize::try_from(stride.as_u64()?).ok()?;
-        if !crate::layout::valid_stride(stride) || view["target"] == ELEMENT_ARRAY_BUFFER {
-            return None;
-        }
-    }
-    let end = start.checked_add(length)?;
-    if let Some(buffers) = document.get("buffers") {
-        let buffer = buffers.as_array()?.first()?;
-        if buffer.get("uri").is_some() || end as u64 > buffer["byteLength"].as_u64()? { return None; }
-    }
-    bytes.at(start..end).filter(|v| !v.is_empty())
+    crate::accessor::whole(document, bytes, at).ok().filter(|v| !v.is_empty())
 }

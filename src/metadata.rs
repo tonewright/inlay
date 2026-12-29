@@ -72,7 +72,7 @@ pub struct NodeInfo {
 /// Number of bytes through the end of the JSON chunk, including the 20-byte header.
 /// Checks framing and the padded JSON budget before a prefix reader requests more bytes.
 pub fn json_prefix_len(header: &[u8], max_json_bytes: usize) -> Result<usize, ReadError> {
-    let (_, len) = crate::parsed::header(header)?;
+    let (_, len) = crate::glb::header(header)?;
     budget(len, 1, max_json_bytes)?;
     Ok(JSON_OFFSET + len)
 }

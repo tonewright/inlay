@@ -1,11 +1,11 @@
 # GLB editing contract
 
-**Inlay 0.11 · 2026-12-28.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
+**Inlay 0.11 · 2026-12-29.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
 
 ## Container and accessors
 
 A complete version 2 GLB holds JSON and optionally one embedded BIN buffer. Input lengths and four-byte padding must
-agree. Extra chunks, URI buffers and other asset versions are rejected. `Parsed::built` accepts trusted caller-built JSON
+agree. For a JSON-only file, omit `buffers`. An empty array, URI buffers, extra chunks and other asset versions are rejected. `Parsed::built` accepts trusted caller-built JSON
 and aligned pieces. Each view must fit in one piece.
 
 For JSON-only changes, `Editable::of` parses a full sonic-rs tree and borrows the BIN. It rejects duplicate
@@ -27,7 +27,9 @@ and attach each typed accessor at its own byte offset. A view's stride is fixed 
 checks record sizes, finite float fills, alignment and index layouts. Encoded `raw` bytes remain opaque.
 Use [`finish_glb`](FINISHED.md) to add storage tables to the root, then validate the finished model.
 Unknown extension payloads can remain in untouched files. Checked position edits reject declared extensions
-and extension-bearing primitive or view layouts because private references may alias the edited bytes.
+and extensions on the selected position accessor, primitive or buffer views because private references may alias the edited bytes.
+For dense float positions, the view offset, accessor offset and stride must each be a multiple of four bytes.
+Two offsets of two bytes each fail this check even though the first float starts at byte four.
 
 ## Vertex identity
 

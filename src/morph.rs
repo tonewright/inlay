@@ -112,7 +112,7 @@ impl Parsed<'_> {
             let fields = m["primitives"][0]["targets"][target].as_object()
                 .filter(|fields| !fields.is_empty()).ok_or_else(|| problem("empty target"))?;
             for id in fields.values() {
-                let id = crate::accessor::number(id, "target accessor")?;
+                let id = crate::document::number(id, "target accessor")?;
                 if doc["accessors"][id]["count"] != count {
                     return Err(problem("wrong existing morph vertex count"));
                 }
@@ -175,11 +175,11 @@ impl<'n> Batch<'n> {
         let end = self.start.saturating_add(self.part.byte_length()).saturating_add(indices)
             .saturating_add(moved.len().saturating_mul(crate::format::F32_VEC3_BYTES));
         crate::glb::length(0, end).map_err(|_| invalid("/buffers", "morph too large"))?;
-        let computed = self.part.encode_morph(count, moved, encoding)?;
-        let (min,max) = limits.unwrap_or(computed);
-        let a = self.part.accessors.last_mut().expect("newly encoded target");
-        a["min"] = json!(min);
-        a["max"] = json!(max);
+        let bounds = match limits {
+            Some((min,max)) => crate::bin::MorphBounds::Dense(min,max),
+            None => crate::bin::MorphBounds::Sparse,
+        };
+        self.part.encode_morph(count, moved, encoding, bounds)?;
         self.entries.push((name, weight));
         Ok(())
     }

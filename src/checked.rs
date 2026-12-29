@@ -2,17 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::format::mode;
-use crate::{Accessor,Parsed,ReadError,invalid,scene::{array,index},geometry::{index_blocks,influence_blocks}};
+use crate::{Accessor, Parsed, ReadError, Result, invalid, document::{array, index}, geometry::{index_blocks, influence_blocks}};
 use serde_json::Value;
-
-type Result<T> = std::result::Result<T,ReadError>;
 
 /// Geometry validation with resolved accessors retained for repeated reads.
 /// Borrows the model, so edits require dropping this index first.
 /// Does not check materials or animations. Use [Parsed::validate_references] as needed.
 pub struct CheckedGeometry<'a> {
-    pub(crate) document: &'a Value,
-    pub(crate) accessors: Vec<Accessor<'a>>,
+    pub(super) document: &'a Value,
+    pub(super) accessors: Vec<Accessor<'a>>,
 }
 
 /// Primitive attributes backed by the validated accessor table.

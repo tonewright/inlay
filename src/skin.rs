@@ -5,20 +5,22 @@
 use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_MAT4_BYTES,
     JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, JOINT_CAPACITY};
 use serde_json::{Value, json};
-use crate::{Bin, InfluenceSet, Parsed, ReadError, budget, invalid};
-use crate::accessor::{byte_field, laid, number};
+use crate::{Bin, InfluenceSet, Parsed, ReadError, Result, budget, invalid};
+use crate::{document::{byte_field, number}, layout::laid};
 use crate::lane::{Span, editable};
 
-type Result<T> = std::result::Result<T, ReadError>;
 const IDENTITY: [f32; 16] = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
 
-fn lane(file: &Parsed<'_>, index: &Value, n: usize, joint: bool) -> Result<(Span, usize)> {
+#[derive(Clone, Copy)]
+enum Attribute { Joints, Weights }
+
+fn lane(file: &Parsed<'_>, index: &Value, n: usize, attribute: Attribute) -> Result<(Span, usize)> {
     let accessor = number(index, "skin attribute")?;
     let a = &file.document()["accessors"][accessor];
-    let size = match (joint, a["componentType"].as_u64()) {
-        (true, Some(UNSIGNED_BYTE)) => JOINTS_U8_BYTES,
-        (true, Some(UNSIGNED_SHORT)) => JOINTS_U16_BYTES,
-        (false, Some(FLOAT)) => WEIGHTS_BYTES,
+    let size = match (attribute, a["componentType"].as_u64()) {
+        (Attribute::Joints, Some(UNSIGNED_BYTE)) => JOINTS_U8_BYTES,
+        (Attribute::Joints, Some(UNSIGNED_SHORT)) => JOINTS_U16_BYTES,
+        (Attribute::Weights, Some(FLOAT)) => WEIGHTS_BYTES,
         _ => return Err(ReadError::Unsupported("expected unsigned joints and float weights".into())),
     };
     if a["type"] != "VEC4" || a.get("normalized").is_some_and(|x| x != false)
@@ -30,7 +32,7 @@ fn lane(file: &Parsed<'_>, index: &Value, n: usize, joint: bool) -> Result<(Span
     let offset = byte_field(a, "byteOffset")?;
     let bin = file.bin().len();
     let (bytes, stride) = laid(file.document(), bin, view, offset, count, size)?;
-    if count != n || n == 0 || !bytes.start.is_multiple_of(4) || !offset.is_multiple_of(4) || !stride.is_multiple_of(4) {
+    if count != n || n == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
         return Err(invalid("/accessors", "wrong skin attribute count or alignment"));
     }
     let span = Span { accessor, view, bytes, stride, count };
@@ -78,13 +80,7 @@ struct Plan<'a> {
 
 fn promote(part:&mut Bin<'static>, source:&Value, count:usize, fill:impl FnOnce(&mut [u16])) -> Result<()> {
     let view = part.view_u16(count*4, Some(crate::bin::ARRAY_BUFFER), fill)?;
-    let id = part.accessor(view,crate::Component::U16,crate::Dimensions::Vec4,count,0)?;
-    let mut a = source.clone();
-    a["bufferView"] = json!(view);
-    a["byteOffset"] = json!(0);
-    a["componentType"] = json!(UNSIGNED_SHORT);
-    part.accessors[id] = a;
-    Ok(())
+    part.redirected_accessor(source, view, crate::Component::U16, crate::Dimensions::Vec4, count)
 }
 
 impl Plan<'_> {
@@ -129,20 +125,15 @@ impl Plan<'_> {
     fn commit(mut self, file:&mut Parsed<'_>, mesh:usize) -> Result<()> {
         if self.unchanged(file) { return Ok(()); }
         self.install(file,mesh)?;
-        file.original = None;
-        self.apply(file.bin.to_mut());
+        self.apply(file.bin_mut());
         Ok(())
     }
 
     fn output(mut self, file:&Parsed<'_>, mesh:usize) -> Result<Vec<u8>> {
-        let mut bytes = if self.links.is_empty() { file.to_bytes()? } else {
-            let mut copy = file.borrowed();
-            self.install(&mut copy,mesh)?;
-            copy.to_bytes()?
-        };
-        let start = crate::json_chunk(&bytes)?.end + crate::glb::CHUNK_HEADER;
-        self.apply(&mut bytes[start..]);
-        Ok(bytes)
+        if self.links.is_empty() { return file.patched_bytes(|bin| self.apply(bin)); }
+        let mut copy = file.borrowed();
+        self.install(&mut copy,mesh)?;
+        copy.patched_bytes(|bin| self.apply(bin))
     }
 }
 
@@ -160,7 +151,7 @@ impl Parsed<'_> {
             return Err(invalid("/nodes", "mesh instance uses another skin"));
         }
         let palette = self.skin_joints(skin)?.len();
-        let primitives = crate::scene::array(&doc["meshes"][mesh],"primitives")?;
+        let primitives = crate::document::array(&doc["meshes"][mesh],"primitives")?;
         if primitives.is_empty() || matches!(selection,Selection::Mesh(sets,_) if sets.len()!=primitives.len()) {
             return Err(invalid("/meshes/primitives","expected one entry per primitive"));
         }
@@ -178,7 +169,7 @@ impl Parsed<'_> {
                 Selection::Mesh(all,_) => Some(all[primitive].as_ref()),
                 Selection::Inspect => None,
             };
-            let n = self.attribute(mesh,primitive,"POSITION")?.count();
+            let n = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
             let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/attributes","missing attributes"))?;
             let lanes = attrs.keys().filter(|k| k.starts_with("JOINTS_") || k.starts_with("WEIGHTS_")).count();
             if lanes == 0 || !lanes.is_multiple_of(2) || sets.is_some_and(|s| s.len() != lanes/2) {
@@ -199,8 +190,8 @@ impl Parsed<'_> {
                     write!(&mut key,"{prefix}_{i}").unwrap();
                     attrs.get(&key).ok_or_else(|| invalid("/attributes","missing skin set"))
                 };
-                let (j,width) = lane(self,at("JOINTS")?,n,true)?;
-                let (w,_) = lane(self,at("WEIGHTS")?,n,false)?;
+                let (j,width) = lane(self, at("JOINTS")?, n, Attribute::Joints)?;
+                let (w,_) = lane(self, at("WEIGHTS")?, n, Attribute::Weights)?;
                 check(&j,width)?;
                 check(&w,WEIGHTS_BYTES)?;
                 let Some(rows) = sets.map(|s| &s[i]) else { continue };
@@ -216,7 +207,7 @@ impl Parsed<'_> {
                     return Err(invalid(format!("WEIGHTS_{i}"),"expected weights in [0,1]"));
                 }
                 if promoted {
-                    budget(n,JOINTS_U16_BYTES,self.limits.decoded_bytes.saturating_sub(plan.promoted.byte_length()))?;
+                    budget(n,JOINTS_U16_BYTES,self.limits().decoded_bytes.saturating_sub(plan.promoted.byte_length()))?;
                     promote(&mut plan.promoted,&doc["accessors"][j.accessor],n,|out| out.copy_from_slice(rows.joints.as_flattened()))?;
                     plan.links.push((primitive,i));
                 }
@@ -285,10 +276,10 @@ impl Parsed<'_> {
         let key=format!("JOINTS_{set}");
         let at=&doc["meshes"][mesh]["primitives"][primitive]["attributes"][&key];
         let count=self.attribute(mesh,primitive,"POSITION")?.count();
-        let (span,width)=lane(self,at,count,true)?;
+        let (span,width)=lane(self, at, count, Attribute::Joints)?;
         span.exclusive(width, "skin", self.document(), self.bin().len())?;
         if width==JOINTS_U16_BYTES {return Ok(false);}
-        budget(count,JOINTS_U16_BYTES,self.limits.decoded_bytes)?;
+        budget(count,JOINTS_U16_BYTES,self.limits().decoded_bytes)?;
         let mut part=Bin::default();
         let raw=self.bin().at(span.bytes).ok_or_else(|| invalid("/buffers","missing joint bytes"))?;
         promote(&mut part,&doc["accessors"][span.accessor],count,|out| {
@@ -336,7 +327,7 @@ impl Parsed<'_> {
         }
         let key = "inverseBindMatrices";
         if doc["skins"][skin].get(key).is_some() || additions.iter().any(|(_, m)| *m != IDENTITY) {
-            budget(count, F32_MAT4_BYTES, self.limits.decoded_bytes)?;
+            budget(count, F32_MAT4_BYTES, self.limits().decoded_bytes)?;
             let mut binds = self.inverse_bind_matrices(skin)?.unwrap_or_else(|| vec![IDENTITY; old.len()]);
             binds.extend(additions.iter().map(|(_, m)| *m));
             let mut part = Bin::default();

@@ -4,7 +4,7 @@
 //! Read a GLB from bytes or from a document and its binary segments.
 
 use crate::format::FLOAT;
-use crate::glb::{FILE_HEADER, CHUNK_HEADER, JSON_OFFSET};
+use crate::glb::parts;
 use std::borrow::Cow;
 
 use serde_json::Value;
@@ -15,11 +15,11 @@ use crate::chunk::{Chunk, Held, Piece};
 
 /// A JSON document and its optional binary buffer.
 pub struct Parsed<'a> {
-    pub(crate) limits: crate::Limits,
-    pub(crate) document: Cow<'a, Value>,
-    pub(crate) bin: Held<'a>,
-    pub(crate) original: Option<&'a [u8]>,
-    pub(crate) original_json: Option<&'a [u8]>,
+    limits: crate::Limits,
+    document: Cow<'a, Value>,
+    bin: Held<'a>,
+    original: Option<&'a [u8]>,
+    original_json: Option<&'a [u8]>,
 }
 
 impl<'a> Parsed<'a> {
@@ -42,6 +42,17 @@ impl<'a> Parsed<'a> {
         Parsed { limits: crate::Limits::default(), document, bin: Held::pieces(pieces), original: None, original_json: None }
     }
 
+    pub(crate) fn from_cached(document: &'a Value, pieces: Vec<Piece<'a>>, json: Option<&'a str>) -> Self {
+        Self { original_json: json.map(str::as_bytes), ..Self::built(Cow::Borrowed(document), pieces) }
+    }
+
+    pub(crate) fn limits(&self) -> crate::Limits { self.limits }
+
+    pub(crate) fn same_document(&self, other: &Parsed<'_>) -> bool {
+        (self.original_json.is_some() && self.original_json == other.original_json)
+            || self.document() == other.document()
+    }
+
     /// The glTF document.
     pub fn document(&self) -> &Value {
         &self.document
@@ -60,6 +71,20 @@ impl<'a> Parsed<'a> {
         self.bin.chunk()
     }
 
+    // A binary edit preserves the original JSON spelling, but invalidates whole-file reuse.
+    pub(crate) fn bin_mut(&mut self) -> &mut [u8] {
+        self.original = None;
+        self.bin.to_mut()
+    }
+
+    pub(crate) fn patched_bytes(&self, patch: impl FnOnce(&mut [u8])) -> Result<Vec<u8>, ReadError> {
+        let mut bytes = self.to_bytes()?;
+        // Both file-backed and segmented BINs already include their four-byte padding.
+        let start = bytes.len() - self.bin().len();
+        patch(&mut bytes[start..]);
+        Ok(bytes)
+    }
+
     pub(crate) fn borrowed(&self) -> Parsed<'_> {
         let bin = match &self.bin {
             Held::Whole(b) => Held::Whole(Cow::Borrowed(b)),
@@ -69,7 +94,7 @@ impl<'a> Parsed<'a> {
             original:self.original, original_json:self.original_json }
     }
 
-    pub(crate) fn append_streams(&mut self, mut part:crate::Bin<'static>) -> Result<usize,ReadError> {
+    pub(crate) fn append_streams(&mut self, part:crate::Bin<'static>) -> Result<usize,ReadError> {
         let doc = self.document();
         let start = self.bin().len();
         let bad = || crate::invalid("/buffers", "expected one aligned embedded buffer and accessor tables");
@@ -80,10 +105,8 @@ impl<'a> Parsed<'a> {
             || !start.is_multiple_of(4) { return Err(bad()); }
         let length = start.saturating_add(part.byte_length());
         crate::glb::length(0,length).map_err(|_| crate::invalid("/buffers","appended data too large"))?;
-        part.relocate(start,view);
-        let views = std::mem::take(&mut part.views);
-        let accessors = std::mem::take(&mut part.accessors);
-        self.bin.append(part.into_pieces());
+        let crate::bin::Streams { views, accessors, data } = part.into_streams(start, view);
+        self.bin.append(data.into_pieces());
         let doc = self.document_mut();
         doc["buffers"][0]["byteLength"] = length.into();
         doc["bufferViews"].as_array_mut().unwrap().extend(views);
@@ -100,6 +123,8 @@ impl<'a> Parsed<'a> {
     pub fn view(&self, view: usize) -> Result<&[u8], ReadError> {
         super::accessor::whole(&self.document, self.bin(), view)
     }
+
+    pub(crate) fn original_bytes(&self) -> Option<&[u8]> { self.original }
 
     pub(crate) fn json_text(&self) -> Result<Cow<'_, str>, ReadError> {
         match self.original_json {
@@ -130,9 +155,8 @@ impl<'a> Parsed<'a> {
 
     /// Access a named attribute, including custom semantics, without converting its data.
     pub fn attribute(&self, mesh: usize, primitive: usize, semantic: &str) -> Result<Accessor<'_>, ReadError> {
-        let id = self.document["meshes"][mesh]["primitives"][primitive]["attributes"][semantic]
-            .as_u64().ok_or_else(|| ReadError::Malformed(format!("missing {semantic}")))?;
-        self.accessor(id as usize)
+        let p = &self.document["meshes"][mesh]["primitives"][primitive];
+        self.accessor(crate::document::attribute_id(p, semantic)?)
     }
 
     /// Ordered vertex identifiers from unsigned scalars or the first lane of float attributes.
@@ -158,43 +182,6 @@ impl<'a> Parsed<'a> {
     }
 }
 
-fn word(data: &[u8], at: usize) -> Result<usize, ReadError> {
-    data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
-        .ok_or_else(|| ReadError::Malformed("truncated GLB header".into()))
-}
-
-pub(crate) fn header(data: &[u8]) -> Result<(usize, usize), ReadError> {
-    if data.get(..4) != Some(b"glTF") || word(data, 4)? != 2 || data.get(FILE_HEADER + 4..JSON_OFFSET) != Some(b"JSON") {
-        return Err(ReadError::Malformed("invalid GLB 2.0 header".into()));
-    }
-    let (total, len) = (word(data, 8)?, word(data, FILE_HEADER)?);
-    if total < JSON_OFFSET || !total.is_multiple_of(4) || !len.is_multiple_of(4) || len > total - JSON_OFFSET {
-        return Err(ReadError::Malformed("invalid JSON chunk length".into()));
-    }
-    Ok((total,len))
-}
-
-/// Return the padded JSON range of a complete GLB.
-pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
-    let (total, len) = header(data)?;
-    if total != data.len() { return Err(ReadError::Malformed("invalid GLB length".into())); }
-    Ok(JSON_OFFSET..JSON_OFFSET + len)
-}
-
-pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
-    let json = json_chunk(data)?;
-    let at = json.end;
-    let bin = if data.len() == at { &[][..] } else {
-        let tail = &data[at..];
-        let len = word(tail, 0)?;
-        if tail.get(4..CHUNK_HEADER) != Some(b"BIN\0") || len % 4 != 0 || len != tail.len() - CHUNK_HEADER {
-            return Err(ReadError::Malformed("invalid BIN length or unexpected chunk".into()));
-        }
-        &tail[CHUNK_HEADER..]
-    };
-    Ok((&data[json], bin))
-}
-
 /// Decode one JSON document and borrow its padded BIN chunk. Refuse unhandled chunks.
 pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
     let (json, bin) = parts(data)?;
@@ -203,23 +190,13 @@ pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
 
 fn decode(json: &[u8], bin: &[u8]) -> Result<Value, ReadError> {
     let document: Value = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
-    let buffers = document.get("buffers");
-    let embedded = buffers.and_then(Value::as_array)
-        .filter(|b| b.len() == 1 && b[0].get("uri").is_none())
-        .map(|b| b[0]["byteLength"].as_u64());
-    check_header(document["asset"]["version"].as_str(), buffers.is_some(), embedded, bin.len())?;
+    use crate::document::Buffer;
+    let buffer = match document.get("buffers") {
+        None => Buffer::Absent,
+        Some(Value::Array(b)) if b.len() == 1 && b[0].get("uri").is_none() =>
+            Buffer::Embedded(b[0]["byteLength"].as_u64()),
+        _ => Buffer::Unsupported,
+    };
+    crate::document::check_header(document["asset"]["version"].as_str(), buffer, bin.len())?;
     Ok(document)
-}
-
-pub(crate) fn check_header(version: Option<&str>, buffers: bool, embedded: Option<Option<u64>>, size: usize) -> Result<(), ReadError> {
-    if version != Some("2.0") {
-        return Err(ReadError::Unsupported("asset version other than 2.0".into()));
-    }
-    if !buffers && size == 0 { return Ok(()); }
-    let declared = embedded.ok_or_else(|| ReadError::Unsupported("expected a single embedded buffer".into()))?
-        .ok_or_else(|| ReadError::Malformed("missing buffer length".into()))?;
-    if !crate::glb::matches_bin_length(declared, size) {
-        return Err(ReadError::Malformed("buffer length differs from BIN".into()));
-    }
-    Ok(())
 }

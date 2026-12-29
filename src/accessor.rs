@@ -11,19 +11,20 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{Chunk, ReadError};
+use crate::{Chunk, ReadError, document::number, layout::{Descriptor, Views, laid, span, size_of}};
+use serde::Deserialize;
 
 /// One accessor, resolved against the binary chunk.
 pub struct Accessor<'a> {
-    pub(crate) limit: usize,
+    limit: usize,
     count: usize,
     width: usize,
     component: u64,
     normalized: bool,
-    pub(crate) unordered_sparse: bool,
-    pub(crate) bytes: &'a [u8],
+    unordered_sparse: bool,
+    bytes: &'a [u8],
     stride: usize,
-    pub(crate) aligned: bool,
+    aligned: bool,
     sparse: Option<Sparse<'a>>,
 }
 
@@ -32,18 +33,6 @@ struct Sparse<'a> {
     indices: &'a [u8],
     index_component: u64,
     values: &'a [u8],
-}
-
-pub(crate) fn size_of(component: u64) -> Result<usize, ReadError> {
-    crate::Component::try_from(component).map(crate::Component::bytes)
-}
-
-pub(crate) use crate::layout::{byte_field, number, span, laid, width_of};
-use crate::layout::{Descriptor, Views};
-use serde::Deserialize;
-
-pub(crate) fn element_size(a: &Value) -> Result<usize, ReadError> {
-    Ok(size_of(a["componentType"].as_u64().unwrap_or(0))? * width_of(a["type"].as_str().unwrap_or(""))?)
 }
 
 fn bytes_of(count: usize, element: usize, room: usize, what: &str) -> Result<usize, ReadError> {
@@ -97,8 +86,9 @@ impl<'a> Accessor<'a> {
         }
         let (bytes, stride, aligned) = match a.buffer_view {
             Some(view) => {
-                let (at, stride) = laid(document, bin.len(), view, a.byte_offset.unwrap_or(0), count, element)?;
-                (held(bin, view, at.clone())?, stride, at.start.is_multiple_of(4))
+                let offset = a.byte_offset.unwrap_or(0);
+                let (at, stride) = laid(document, bin.len(), view, offset, count, element)?;
+                (held(bin, view, at.clone())?, stride, crate::layout::vertex_aligned(at.start, offset, stride))
             }
             None => {
                 if a.byte_offset.is_some() {
@@ -179,7 +169,26 @@ impl<'a> Accessor<'a> {
         self
     }
 
-    /// Read component `c` of element `i` as a float, applying glTF normalization.
+    pub(crate) fn decode_limit(&self) -> usize { self.limit }
+    pub(crate) fn has_unordered_sparse(&self) -> bool { self.unordered_sparse }
+
+    pub(crate) fn check_position_format(&self) -> Result<(), ReadError> {
+        if self.component != FLOAT || self.width != 3 {
+            return Err(crate::invalid("/POSITION", "expected float VEC3"));
+        }
+        if !self.aligned { return Err(ReadError::Malformed("misaligned positions".into())); }
+        Ok(())
+    }
+
+    // Only expose raw rows after verifying the complete dense position layout.
+    pub(crate) fn dense_xyz(&self) -> Result<&'a [u8], ReadError> {
+        if !self.has_base() || self.is_sparse() {
+            return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
+        }
+        self.check_position_format()?;
+        Ok(self.bytes)
+    }
+
     #[inline]
     fn float_at(raw: &[u8], component: u64, normalized: bool, c: usize) -> f32 {
         match component {
@@ -204,6 +213,13 @@ impl<'a> Accessor<'a> {
         }
     }
 
+    #[inline]
+    fn decode_floats<const W: usize>(&self, raw: &[u8], row: &mut [f32; W]) {
+        for (c, v) in row.iter_mut().enumerate().take(self.width) {
+            *v = Self::float_at(raw, self.component, self.normalized, c);
+        }
+    }
+
     /// Decode one row per element in `range`, applying normalization and sparse overrides.
     /// The range must fit the accessor and match `out.len()`. Rows wider than `W`
     /// are truncated. Shorter rows are padded with zeros.
@@ -212,7 +228,6 @@ impl<'a> Accessor<'a> {
             return Err(ReadError::Malformed("invalid float output range".into()));
         }
         if range.is_empty() { return Ok(()); }
-        let n = self.width.min(W);
         if self.bytes.is_empty() {
             out.iter_mut().for_each(|o| *o = [0.0; W]);
         } else if self.component == FLOAT && self.width == W && self.stride == W * 4 {
@@ -234,9 +249,7 @@ impl<'a> Accessor<'a> {
             for (o, i) in out.iter_mut().zip(range.clone()) {
                 let raw = &self.bytes[i * self.stride..];
                 *o = [0.0; W];
-                for (c, v) in o.iter_mut().enumerate().take(n) {
-                    *v = Self::float_at(raw, self.component, self.normalized, c);
-                }
+                self.decode_floats(raw, o);
             }
         }
         if let Some(s) = &self.sparse
@@ -250,7 +263,7 @@ impl<'a> Accessor<'a> {
                 _ => for (&i,v) in s.indices.as_chunks::<4>().0.iter().zip(rows) {store(u32::from_le_bytes(i) as usize,v);},
             }
         } else {
-            self.each_sparse(range, |at, raw| (0..n).for_each(|c| out[at][c] = Self::float_at(raw, self.component, self.normalized, c)));
+            self.each_sparse(range, |at, raw| self.decode_floats(raw, &mut out[at]));
         }
         Ok(())
     }
@@ -292,19 +305,13 @@ impl<'a> Accessor<'a> {
             for (dst,&id) in out.iter_mut().zip(indices) {
                 let raw = &self.bytes[id as usize*self.stride..];
                 *dst = [0.;W];
-                for (c,v) in dst.iter_mut().enumerate().take(self.width) {
-                    *v = Self::float_at(raw,self.component,self.normalized,c);
-                }
+                self.decode_floats(raw, dst);
             }
         }
         if self.sparse.is_some() {
             for (dst,&id) in out.iter_mut().zip(indices) {
                 let at = id as usize;
-                self.each_sparse(at..at+1, |_,raw| {
-                    for (c,v) in dst.iter_mut().enumerate().take(self.width) {
-                        *v = Self::float_at(raw,self.component,self.normalized,c);
-                    }
-                });
+                self.each_sparse(at..at+1, |_, raw| self.decode_floats(raw, dst));
             }
         }
         Ok(())
@@ -345,30 +352,26 @@ impl<'a> Accessor<'a> {
     }
 
     /// Read unsigned integer components without normalization, applying sparse overrides.
+    /// Rows wider than `W` are truncated. Shorter rows are padded with zeros.
     /// The range must fit the accessor and match `out.len()`. Signed and float components fail.
     pub fn integers<const W: usize>(&self, range: std::ops::Range<usize>, out: &mut [[u32; W]]) -> Result<(), ReadError> {
         if range.start > range.end || range.end > self.count || range.len() != out.len() {
             return Err(ReadError::Malformed("invalid integer output range".into()));
         }
         if !self.integral() {
-            return Err(ReadError::Malformed("integers in a float accessor".into()));
+            return Err(ReadError::Malformed("expected unsigned integer components".into()));
         }
+        if range.is_empty() || W == 0 { return Ok(()); }
         let n = self.width.min(W);
         if self.bytes.is_empty() {
-            out.iter_mut().for_each(|o| *o = [0; W]);
-        } else if self.component == UNSIGNED_SHORT && self.stride == self.width * 2 && n == W {
+            out.fill([0; W]);
+        } else if self.width == W && self.stride == W * size_of(self.component).unwrap() {
             let raw = &self.bytes[range.start * self.stride..range.end * self.stride];
-            for (o, c) in out.iter_mut().zip(raw.chunks_exact(self.stride)) {
-                for k in 0..W {
-                    o[k] = u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]) as u32;
-                }
-            }
-        } else if self.component == UNSIGNED_BYTE && self.stride == self.width && n == W {
-            let raw = &self.bytes[range.start * self.stride..range.end * self.stride];
-            for (o, c) in out.iter_mut().zip(raw.chunks_exact(self.stride)) {
-                for k in 0..W {
-                    o[k] = c[k] as u32;
-                }
+            let dst = out.as_flattened_mut();
+            match self.component {
+                UNSIGNED_BYTE => for (o, &v) in dst.iter_mut().zip(raw) { *o = v as u32; },
+                UNSIGNED_SHORT => for (o, &v) in dst.iter_mut().zip(raw.as_chunks::<2>().0) { *o = u16::from_le_bytes(v) as u32; },
+                _ => bytemuck::cast_slice_mut::<_, u8>(dst).copy_from_slice(raw),
             }
         } else {
             for (o, i) in out.iter_mut().zip(range.clone()) {
@@ -457,33 +460,10 @@ impl<'a> Accessor<'a> {
     /// Read unsigned scalar indices into `out`, applying sparse overrides. The accessor must be
     /// unnormalized. The range must fit the accessor and match `out.len()`.
     pub fn index_range(&self, range: std::ops::Range<usize>, out: &mut [u32]) -> Result<(), ReadError> {
-        if self.width != 1 || !self.integral() || self.normalized || range.start > range.end || range.end > self.count || range.len() != out.len() {
-            return Err(ReadError::Malformed("invalid index accessor or range".into()));
+        if self.width != 1 || self.normalized {
+            return Err(ReadError::Malformed("expected unnormalized scalar indices".into()));
         }
-        if range.is_empty() { return Ok(()); }
-        if self.bytes.is_empty() {
-            out.fill(0);
-        } else {
-            let raw = &self.bytes[range.start * self.stride..];
-            match (self.component, self.stride) {
-                (UNSIGNED_SHORT, 2) => {
-                    for (o, c) in out.iter_mut().zip(raw.as_chunks::<2>().0) {
-                        *o = u16::from_le_bytes(*c) as u32;
-                    }
-                }
-                (UNSIGNED_INT, 4) => {
-                    let n = out.len().min(raw.len() / 4);
-                    bytemuck::cast_slice_mut::<_, u8>(&mut out[..n]).copy_from_slice(&raw[..n * 4]);
-                }
-                _ => {
-                    for (k, o) in out.iter_mut().enumerate() {
-                        *o = Self::integer_at(&raw[k * self.stride..], self.component, 0);
-                    }
-                }
-            }
-        }
-        self.each_sparse(range, |at, raw| out[at] = Self::integer_at(raw, self.component, 0));
-        Ok(())
+        self.integers(range, out.as_chunks_mut::<1>().0)
     }
 
     /// Collect changes on a sparse zero-based accessor. None means mixed or dense storage,
@@ -510,16 +490,10 @@ impl<'a> Accessor<'a> {
         }
         for k in 0..sparse.count {
             let at = &sparse.indices[k * isize..];
-            let index = match sparse.index_component {
-                UNSIGNED_BYTE => at[0] as u32,
-                UNSIGNED_SHORT => u16::from_le_bytes([at[0], at[1]]) as u32,
-                _ => u32::from_le_bytes([at[0], at[1], at[2], at[3]]),
-            };
+            let index = Self::integer_at(at, sparse.index_component, 0);
             let raw = &sparse.values[k * element..];
             let mut v = [0.0f32; 3];
-            for (c, x) in v.iter_mut().enumerate().take(self.width.min(3)) {
-                *x = Self::float_at(raw, self.component, self.normalized, c);
-            }
+            self.decode_floats(raw, &mut v);
             if let Some(kept) = keep(index, v) {
                 out.push(kept);
             }

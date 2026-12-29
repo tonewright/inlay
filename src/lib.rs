@@ -60,59 +60,66 @@
 compile_error!("Inlay's typed binary views require a little-endian target");
 
 use std::fmt;
-pub mod accessor;
-pub mod bin;
+// Framing, physical storage and document fields.
 pub mod chunk;
 pub mod glb;
-mod parsed;
+mod document;
+mod format;
+mod layout;
+mod limits;
+pub mod accessor;
+pub mod bin;
+
+// Readers and immutable model views.
 #[cfg(feature = "editable")]
 pub mod editable;
-#[cfg(feature = "editable")]
-pub use editable::Editable;
-mod limits;
-pub use limits::Limits;
-mod format;
-pub use format::{Component, Dimensions, MorphIndices};
-mod layout;
+mod parsed;
+mod finish;
+mod metadata;
 mod reader;
-pub use reader::GeometryReader;
+mod scene;
+mod geometry;
+mod streams;
+pub mod triangles;
+mod animation;
+mod samplers;
+mod usage;
 mod validate;
 mod references;
-mod finish;
-pub use finish::{Glb,Payload};
-mod mesh;
-pub use mesh::MeshCopy;
-mod samplers;
-pub use samplers::{AnimationChannel,Interpolation,Key,Property,Samplers,Track};
-mod animation;
-pub use animation::Channel;
-mod streams;
-mod geometry;
-mod checked;
-pub use checked::{CheckedGeometry,CheckedPrimitive,SkinInfo};
-pub use geometry::InfluenceSet;
-mod metadata;
-mod scene;
-pub use scene::{node_parents, joint_indices, Node, Primitive, Transform};
-mod remap;
-pub use remap::MorphRemap;
-mod morph;
-pub use metadata::{read_json, prefix_json, json_prefix_len, Metadata, MeshInfo, NodeInfo};
-mod usage;
-pub use usage::{accessor_uses, AccessorRole, instance_counts, PrimitiveCounts};
+
+// Checked edits and copying.
 mod lane;
-mod rows;
-pub use rows::{RowEditor,edit_rows};
-mod skin;
-pub use skin::JointPolicy;
-pub mod triangles;
+mod mesh;
+mod morph;
 mod positions;
-pub use positions::bounds;
+mod remap;
+mod rows;
+mod skin;
 
 pub use accessor::Accessor;
-pub use bin::Bin;
+pub use animation::Channel;
+pub use bin::{Bin, payload::Payload};
 pub use chunk::Chunk;
-pub use parsed::{Parsed, chunks, json_chunk};
+#[cfg(feature = "editable")]
+pub use editable::Editable;
+pub use finish::Glb;
+pub use format::{Component, Dimensions, MorphIndices};
+pub use geometry::InfluenceSet;
+#[doc(inline)]
+pub use glb::json_chunk;
+pub use limits::Limits;
+pub use mesh::MeshCopy;
+pub use metadata::{read_json, prefix_json, json_prefix_len, Metadata, MeshInfo, NodeInfo};
+pub use parsed::{Parsed, chunks};
+pub use positions::bounds;
+pub use reader::GeometryReader;
+pub use remap::MorphRemap;
+pub use rows::{RowEditor, edit_rows};
+pub use samplers::{AnimationChannel, Interpolation, Key, Property, Samplers, Track};
+pub use scene::{node_parents, joint_indices, Node, Primitive, Transform};
+pub use skin::JointPolicy;
+pub use usage::{accessor_uses, AccessorRole, instance_counts, PrimitiveCounts};
+pub use validate::checked::{CheckedGeometry, CheckedPrimitive, SkinInfo};
 
 /// Failure while reading, editing, constructing or writing a model.
 #[non_exhaustive]
@@ -171,7 +178,9 @@ impl From<std::io::Error> for ReadError {
 /// Default cap for each materialized numeric array, in bytes. Use range reads for larger arrays.
 pub const DEFAULT_DECODE_BYTES: usize = 256 * 1024 * 1024;
 
-fn budget(count: usize, element: usize, limit: usize) -> Result<(), ReadError> {
+type Result<T> = std::result::Result<T, ReadError>;
+
+fn budget(count: usize, element: usize, limit: usize) -> Result<()> {
     let requested = count.saturating_mul(element);
     if requested > limit || requested > isize::MAX as usize {
         return Err(ReadError::Limit { requested, limit: limit.min(isize::MAX as usize) });

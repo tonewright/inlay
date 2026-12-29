@@ -3,10 +3,8 @@
 
 use crate::geometry::{XYZ_BLOCK_ROWS, PAIR_BLOCK_ROWS};
 use crate::format::{FLOAT, F32_VEC3_BYTES};
-use crate::{Accessor, ReadError, invalid};
+use crate::{Accessor, Result, invalid};
 use std::ops::Range;
-
-type Result<T> = std::result::Result<T,ReadError>;
 
 impl Accessor<'_> {
     /// Visit each nonzero float VEC3, including sparse overrides of a dense base.
@@ -34,8 +32,8 @@ impl Accessor<'_> {
             Ok(())
         };
         if !self.has_base() { return self.sparse_xyz(emit); }
-        if self.unordered_sparse {
-            crate::budget(self.count(),F32_VEC3_BYTES,self.limit)?;
+        if self.has_unordered_sparse() {
+            crate::budget(self.count(),F32_VEC3_BYTES,self.decode_limit())?;
             let mut rows=vec![[0.;3];self.count()];
             self.floats(0..self.count(),&mut rows)?;
             for (i,row) in rows.into_iter().enumerate() {emit(i as u32,row)?;}

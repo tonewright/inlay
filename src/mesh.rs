@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use serde_json::{Value,json};
-use crate::{Accessor, Bin, Parsed, ReadError, invalid, scene::{array, index}};
+use crate::{Accessor, Bin, Parsed, ReadError, invalid, document::{array, index}};
 
 /// Checked references for copying one mesh into a mesh-local [Bin].
 /// Borrows the source JSON and view bytes. No vertex or index arrays are expanded.
@@ -49,7 +49,7 @@ impl Parsed<'_> {
             let a = &table[at];
             if crate::layout::extended(a) { return Err(ReadError::Unsupported(format!("extended accessor {at}"))); }
             Accessor::of(doc, bytes, at)?;
-            crate::validate::validate_layout(doc, a, "/accessors")?;
+            crate::layout::validate_layout(doc, a, "/accessors")?;
             plan.accessors.push(a);
             for field in [a, &a["sparse"]["indices"], &a["sparse"]["values"]] {
                 let Some(v) = field.get("bufferView") else { continue };
@@ -94,20 +94,10 @@ impl<'a> MeshCopy<'a> {
         let mut mesh = self.mesh.clone();
         let mut bin = Bin::default();
         for (src, bytes) in self.views {
-            let id = bin.raw(bytes)?;
-            bin.attached[id] = true;
-            for k in ["name", "extras", "byteStride", "target"] {
-                if let Some(v) = src.get(k) { bin.views[id][k] = v.clone(); }
-            }
+            bin.import_mesh_view(src, bytes)?;
         }
         for src in self.accessors {
-            let mut a = src.clone();
-            for path in ["/bufferView", "/sparse/indices/bufferView", "/sparse/values/bufferView"] {
-                if let Some(v) = a.pointer_mut(path) {
-                    *v = json!(self.view_ids[&(v.as_u64().unwrap() as usize)]);
-                }
-            }
-            bin.accessors.push(a);
+            bin.import_accessor(src, |_, id| self.view_ids.get(&id).copied())?;
         }
         for (field, id) in crate::bin::shifts(&mut mesh, 0, None)? {
             *field = json!(self.ids[&(id as usize)]);
