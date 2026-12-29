@@ -2,7 +2,7 @@
 
 **Release history · 2026-12-29.** Changes to the Git version of Inlay.
 
-## 0.12.0 (unreleased)
+## 0.12.0
 
 - Read selected integer rows or paired joint and weight streams into caller buffers with `gather_integers` and `gather_influences`.
 - Check numbered skin pairs with `influence_set_count`. Missing partners, gaps and malformed suffixes return errors.
