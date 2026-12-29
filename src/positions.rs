@@ -171,6 +171,9 @@ impl<'a> Parsed<'a> {
 
     fn prepare<'p>(&mut self, mesh: usize, points: &'p [[f32;3]]) -> Result<Edits<'p>> {
         let spans = self.checked_spans(mesh)?;
+        // A whole-slice comparison can repeat the scan for a late edit.
+        // Use it only when other primitives can be skipped entirely.
+        let multiple = spans.len() > 1;
         let mut edits = Vec::new();
         let mut at = 0;
         for mut s in spans {
@@ -178,6 +181,12 @@ impl<'a> Parsed<'a> {
             let replacement = points.get(at..end).ok_or_else(|| ReadError::Malformed("wrong position count".into()))?;
             at = end;
             let bytes = self.bin().at(s.bytes.clone()).ok_or_else(|| ReadError::Malformed("split position view".into()))?;
+            if multiple && s.stride == F32_VEC3_BYTES && bytes == bytemuck::cast_slice::<_,u8>(replacement) {
+                if crate::geometry::nonfinite_xyz(replacement) {
+                    return Err(ReadError::Malformed("nonfinite positions".into()));
+                }
+                continue;
+            }
             let (mut first, mut last) = (s.count, 0);
             let mut low = [f32::INFINITY; 3];
             let mut high = [f32::NEG_INFINITY; 3];

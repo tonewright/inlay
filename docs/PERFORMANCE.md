@@ -62,6 +62,29 @@ Run `python tools/history.py --baseline 0.11 --runs 6 --report target/paired.md`
 The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
 separately to measure peak heap.
 
+### Isolate parsing and edit costs
+
+Run `python tools/edits.py --runs 6` from a checkout with full history. The default
+pair is 0.11.0 and committed `HEAD`. Use `--baseline` and `--candidate` to choose two
+trusted, compatible Git revisions. The harness and fixtures come from your working tree.
+The libraries and lockfiles come from those commits. Uncommitted library edits are excluded.
+
+The probe builds two release executables without default features. It compares all input
+and output bytes before timing, alternates process order and pins both to one logical CPU
+on Linux. Each result uses the median of seven batches of at least eight milliseconds.
+The report shows the median and range of paired changes. Shared runners can vary even
+when comparing identical code. CI saves the report as `edits.md` in `geometry-metrics`.
+
+- **JSON** decodes the JSON chunk directly with serde_json. **Parse** opens the same
+  bytes with `Parsed::of`. Both include dropping the decoded tree.
+- **Parse + edit** opens a GLB on every iteration. First and last edits change one
+  vertex while preserving extrema. The stride fixtures change every Y coordinate.
+- **Borrow + edit all** starts with a finished `Glb` and cached JSON. Moving every Z
+  coordinate changes the bounds of every primitive. Compare one BIN run with one run
+  per primitive at 400 and 4,000 primitives. Both layouts must produce identical bytes.
+- Run `cargo bench --locked --no-default-features --bench allocations` separately.
+  The output and streaming rows include updated metadata. The stream writes to a sink.
+
 ## Compare with gltf-rs
 
 See the [benchmark record](BENCHMARKS.md) for paired timings and allocation measurements.

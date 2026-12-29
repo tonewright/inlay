@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 stringwright
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Offline regression tests for the corpus and GitHub release notes."""
+"""Offline regression tests for the corpus, benchmark reports and GitHub release notes."""
+from contextlib import redirect_stdout
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import call, patch
 from urllib.error import HTTPError, URLError
 
 import corpus
+import edits
 import release
 
 
@@ -80,3 +82,19 @@ class ReleaseTests(unittest.TestCase):
         for text in ["## 1.0.1\nNext", "## 1.0.0\n", "## 1.0.0\nA\n## 1.0.0\nB"]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 release.notes("1.0.0", text, "org/lib", "abc")
+
+
+class EditReportTests(unittest.TestCase):
+    def test_reverse_launch_order_keeps_each_baseline_with_its_candidate(self):
+        times = [{"parse": n} for n in (10, 15, 10, 20)]
+        with patch("edits.measure", side_effect=times) as run:
+            pairs = edits.paired(["old", "new"], 2)
+        self.assertEqual(run.call_args_list, [call("old"), call("new"), call("new"), call("old")])
+        output = StringIO()
+        with redirect_stdout(output):
+            edits.report(pairs)
+        self.assertIn("| parse | 15.00 | 12.50 | +0.0% | -50.0 to +50.0% | 1/2 |", output.getvalue())
+
+    def test_differing_case_lists_fail_before_reporting(self):
+        with self.assertRaises(ValueError):
+            edits.report([[{"edit": 1}, {"parse": 1}]])

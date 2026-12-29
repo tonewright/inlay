@@ -126,6 +126,10 @@ pub(crate) fn decode_positions<'a>(count: usize, get: impl Fn(usize) -> Result<A
     collect_positions(&accessors)
 }
 
+pub(crate) fn nonfinite_xyz(points:&[[f32;3]]) -> bool {
+    points.as_flattened().iter().fold(false, |bad,v| bad | !v.is_finite())
+}
+
 fn collect_positions(accessors: &[PositionRows<'_>]) -> Result<Vec<[f32; 3]>> {
     let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count));
     budget(total, F32_VEC3_BYTES, accessors[0].limit)?;
@@ -138,7 +142,7 @@ fn collect_positions(accessors: &[PositionRows<'_>]) -> Result<Vec<[f32; 3]>> {
             out.extend(bytes.chunks(stride).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..F32_VEC3_BYTES])));
         }
     }
-    if out.iter().flatten().fold(false, |bad,v| bad | !v.is_finite()) {
+    if nonfinite_xyz(&out) {
         return Err(ReadError::Malformed("nonfinite positions".into()));
     }
     Ok(out)
@@ -317,7 +321,7 @@ impl Accessor<'_> {
 
     pub(crate) fn position_blocks(&self,mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let mut emit = |start, part:&[[f32;3]]| {
-            if part.as_flattened().iter().fold(false, |bad,v| bad | !v.is_finite()) {
+            if nonfinite_xyz(part) {
                 return Err(invalid("/POSITION","nonfinite position"));
             }
             visit(start,part)

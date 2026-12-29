@@ -28,6 +28,17 @@ fn main() {
         measure("copy mesh", || p.mesh_copy(0).unwrap().into_parts().unwrap());
         assert!(peak < p.bin().len() as u64);
     }
+    for count in [400,4000] {
+        for segmented in [false,true] {
+            let file=parts::model(count,segmented);
+            let _=file.size().unwrap();
+            let mut rows=file.parsed().positions(0).unwrap();
+            parts::move_all(&mut rows);
+            println!("{count} primitives, segmented = {segmented}");
+            measure("edit all + output",|| file.parsed().positions_to_bytes(0,&rows).unwrap());
+            measure("edit all + stream",|| file.parsed().write_positions(0,&rows,&mut std::io::sink()).unwrap());
+        }
+    }
     let skinned = fixtures::skinned(60_000,400,1);
     let file = Parsed::of(&skinned).unwrap();
     let sets:Vec<_> = (0..400).map(|i| vec![file.influence_set(0,i,0,2).unwrap()]).collect();

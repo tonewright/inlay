@@ -151,6 +151,8 @@ jobs:
           python3 tools/history.py --baseline 0.11 --runs 4 --report target/metrics/paired.md > target/metrics/paired.txt
           cat target/metrics/paired.md >> "$GITHUB_STEP_SUMMARY"
           python3 tools/history.py --runs 1 | tee target/metrics/history.txt
+          python3 tools/edits.py --runs 4 | tee target/metrics/edits.md
+          cat target/metrics/edits.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: geometry-metrics

@@ -201,6 +201,33 @@ fn stream_and_compare_with_different_segment_boundaries() -> Result {
 }
 
 #[test]
+fn packed_comparison_preserves_signed_zero_and_checks_identical_nonfinite_values() -> Result {
+    let mut bin=Bin::default();
+    let mut primitives=vec![];
+    for _ in 0..2 {
+        let (part,mut mesh)=part(3,3);
+        bin.append_mesh(&mut mesh,part)?;
+        primitives.push(mesh["primitives"][0].take());
+    }
+    let file=bin.finish_glb(json!({"asset":{"version":"2.0"},"meshes":[{"primitives":primitives}]}))?;
+    let mut rows=file.parsed().positions(0)?;
+    let mut bytes=file.parsed().to_bytes()?;
+    rows[0][0] = -0.;
+    let changed=file.parsed().positions_to_bytes(0,&rows)?;
+    assert!(Parsed::of(&changed)?.positions(0)?[0][0].is_sign_negative());
+    let xyz=bytes.len()-file.parsed().bin().len();
+    for value in [f32::NAN,f32::INFINITY,f32::NEG_INFINITY] {
+        rows[0][0]=value;
+        bytes[xyz..xyz+4].copy_from_slice(&value.to_le_bytes());
+        let mut output=Vec::new();
+        let result=Parsed::of(&bytes)?.write_positions(0,&rows,&mut output);
+        assert!(matches!(result,Err(ReadError::Malformed(_))));
+        assert!(output.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn packed_scratch_does_not_scale_with_binary_length() {
     fn peak(n:usize) -> (u64,u64) {
         let f=segmented(&[0,1,2],n,3);
