@@ -85,6 +85,11 @@ impl CheckedPrimitive<'_> {
     /// Number of morph targets.
     pub fn targets(&self) -> usize { self.targets }
 
+    /// Number of validated JOINTS_n and WEIGHTS_n pairs, starting at set zero.
+    pub fn influence_set_count(&self) -> usize {
+        self.source["attributes"].as_object().into_iter().flat_map(|m| m.keys()).filter(|k| k.starts_with("JOINTS_")).count()
+    }
+
     /// Look up a vertex attribute, including custom semantics.
     pub fn attribute(&self, name:&str) -> Option<&Accessor<'_>> {
         self.table.get(self.source["attributes"][name].as_u64()? as usize)

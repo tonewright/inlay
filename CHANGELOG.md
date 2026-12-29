@@ -2,6 +2,14 @@
 
 **Release history · 2026-12-29.** Changes to the Git version of Inlay.
 
+## 0.12.0 (unreleased)
+
+- Read selected integer rows or paired joint and weight streams into caller buffers with `gather_integers` and `gather_influences`.
+- Check numbered skin pairs with `influence_set_count`. Missing partners, gaps and malformed suffixes return errors.
+- Stream complete indexed or implicit faces with `triangles::Primitive::visit_triangles`. The caller supplies the vertex offset.
+- Borrow aligned position blocks during visits. Reduce preflight and validation allocations and skip a redundant zero fill when expanding sparse accessors.
+- Compare version timings and heap usage with `tools/history.py --report`. The report includes both fresh and reused assembly.
+
 ## 0.11.0
 
 - Reject an empty `buffers` array consistently across the full-document and geometry readers.

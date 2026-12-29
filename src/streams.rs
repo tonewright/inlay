@@ -73,15 +73,6 @@ impl Accessor<'_> {
         Ok(())
     }
 
-    /// Check that the joint and weight streams are a matched glTF VEC4 pair.
-    /// No data is read. Palette and value checks are separate.
-    pub fn check_influence_layout(&self, weights:&Accessor<'_>) -> Result<()> {
-        if !crate::geometry::check_joints(self,weights,self.count()) {
-            return Err(invalid("/attributes","invalid joint and weight layout"));
-        }
-        Ok(())
-    }
-
     /// Decode paired joint indices and weights into caller-owned slices.
     /// Checks layout and range before writing. Palette selection, unused lanes
     /// and weight repair belong to the caller. For strict checks see [crate::Parsed::visit_influences].

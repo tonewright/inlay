@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 use serde_json::Value;
-use crate::{ReadError, Result, invalid, document::{array, number, byte_field}};
+use crate::{ReadError, Result, invalid, document::{array, byte_field}};
 
 pub(crate) struct Span {
     pub(crate) accessor: usize,
@@ -56,17 +56,18 @@ impl Storage {
         let accessors = array(doc, "accessors")?;
         let mut views: Vec<_> = (0..table.len()).map(|_| View::default()).collect();
         let mut ranges = Vec::with_capacity(table.len());
+        let declared = crate::layout::declared(doc,bin)?;
         for (i, v) in table.iter().enumerate() {
             if v.get("extensions").is_some() { return Err(invalid("/bufferViews","extended storage")); }
-            let n = number(&v["byteLength"], "byteLength")?;
-            let (r, _) = crate::layout::span(doc, bin, i, 0, n)?;
-            ranges.push((r.start, r.end, i));
+            let r = crate::layout::View::extent(v,i,declared)?;
+            ranges.push(Prefix {start:r.start,end:r.end,id:i,second:0});
         }
-        ranges.sort_unstable();
+        ranges.sort_unstable_by_key(|r| (r.start,r.end,r.id));
         let mut longest = (0, 0);
         let mut second = 0;
         // Keep both furthest ends in each prefix so a query can exclude its own view.
-        let ranges = ranges.into_iter().map(|(start, end, i)| {
+        for r in &mut ranges {
+            let Prefix { start, end, id:i, .. } = *r;
             if start < longest.0 {
                 views[i].shared = true;
                 views[longest.1].shared = true;
@@ -77,8 +78,8 @@ impl Storage {
             } else {
                 second = second.max(end);
             }
-            Prefix { start, end: longest.0, id: longest.1, second }
-        }).collect();
+            *r = Prefix { start, end: longest.0, id: longest.1, second };
+        }
         let view = |v:&Value| -> Result<usize> {
             crate::document::index(&v["bufferView"], table.len(), "/bufferViews")
         };
@@ -143,14 +144,14 @@ impl Span {
         if uses != 1 || items(&doc["images"]).any(|i| refers(&i["bufferView"], self.view)) {
             return Err(alias());
         }
+        let declared = crate::layout::declared(doc,bin)?;
         for (i, v) in items(&doc["bufferViews"]).enumerate() {
             if i == self.view { continue; }
-            let len = number(&v["byteLength"], "view length")?;
-            let (other, _) = crate::layout::span(doc, bin, i, 0, len)?;
+            let other = crate::layout::View::extent(v,i,declared)?;
             if other.start < self.bytes.end && other.end > self.bytes.start { return Err(alias()); }
         }
         for (i, a) in items(&doc["accessors"]).enumerate() {
-            if ["indices", "values"].iter().any(|k| refers(&a["sparse"][*k]["bufferView"], self.view)) {
+            if a.get("sparse").is_some_and(|s| ["indices", "values"].iter().any(|k| refers(&s[*k]["bufferView"], self.view))) {
                 return Err(alias());
             }
             if i == self.accessor || !refers(&a["bufferView"], self.view) { continue; }

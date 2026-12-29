@@ -44,6 +44,21 @@ fn main() {
     println!("60000 skinned vertices, {} bytes", file.len());
     measure("JSON prefix", || inlay::prefix_json::<serde_json::Value>(&file, 1 << 20).unwrap());
     measure("triangle inspection", || parsed.triangles(0).unwrap());
+    let primitive = &parsed.triangles(0).unwrap()[0];
+    let j = primitive.attribute("JOINTS_0").unwrap().unwrap();
+    let w = primitive.attribute("WEIGHTS_0").unwrap().unwrap();
+    let selected:Vec<_> = (0..60_000).step_by(4).collect();
+    let mut ids = vec![[0;4];selected.len()];
+    let mut weights = vec![[0.;4];selected.len()];
+    let m = allocation_counter::measure(|| j.gather_influences(&w,&selected,&mut ids,&mut weights).unwrap());
+    assert_eq!(report("selected skin",m),0);
+    assert_eq!(measure("triangle visitor", || primitive.visit_triangles(0,|t| {black_box(t);Ok(())}).unwrap()),0);
+    let animated = fixtures::animated("CUBICSPLINE");
+    measure("shared cubic remap",|| {
+        let mut p = Parsed::of(&animated).unwrap();
+        p.remap_animated_morph_targets(&[0,1].map(|mesh| inlay::MorphRemap {mesh,keep:&[(1,"B"),(0,"A")]})).unwrap();
+        p
+    });
     measure("skin read", || parsed.influence_set(0,0,0,2).unwrap());
     measure("parse + skin no-op", || edit(&rows));
     rows.joints[0][0] = 1;

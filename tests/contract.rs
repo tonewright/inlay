@@ -231,6 +231,15 @@ fn normalized_skin_lanes_preserve_integer_precision_and_authored_sums() {
         let p = Parsed::validated(&bytes).unwrap();
         let weights = p.accessor(2).unwrap();
         let mut out = [[0.;5];2];
+        let joints = p.accessor(1).unwrap();
+        let mut ids = [[99;4];2];
+        let mut rows = [[-1.;4];2];
+        assert!(joints.gather_influences(&weights,&[2,3],&mut ids,&mut rows).is_err());
+        assert!(joints.gather_influences(&weights,&[2,0],&mut ids,&mut rows[..1]).is_err());
+        assert!(weights.gather_influences(&weights,&[2,0],&mut ids,&mut rows).is_err());
+        assert_eq!((ids,rows),([[99;4];2],[[-1.;4];2]));
+        joints.gather_influences(&weights,&[2,0],&mut ids,&mut rows).unwrap();
+        assert_eq!((ids,rows),([[0;4];2],[expected;2]));
         weights.gather_floats(&[2,0],&mut out).unwrap();
         assert_eq!(&out[0][..4],expected);
         assert_eq!(out[1][4],0.);

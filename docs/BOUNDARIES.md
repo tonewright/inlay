@@ -1,6 +1,6 @@
 # What Inlay checks
 
-**Inlay 0.11 · 2026-12-29.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
+**Inlay 0.12 · 2026-12-29.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
 | Task | Inlay | Your application |
 | --- | --- | --- |

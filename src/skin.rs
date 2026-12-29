@@ -171,19 +171,19 @@ impl Parsed<'_> {
             };
             let n = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
             let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/attributes","missing attributes"))?;
-            let lanes = attrs.keys().filter(|k| k.starts_with("JOINTS_") || k.starts_with("WEIGHTS_")).count();
-            if lanes == 0 || !lanes.is_multiple_of(2) || sets.is_some_and(|s| s.len() != lanes/2) {
+            let pairs = crate::influence_set_count(&p["attributes"])?;
+            if pairs == 0 || sets.is_some_and(|s| s.len() != pairs) {
                 return Err(invalid("/attributes","expected every JOINTS and WEIGHTS pair"));
             }
-            if primitive==first && sets.is_some() { plan.patches.reserve_exact((last-first).max(lanes/2)); }
-            if storage.is_none() && (last-first > 1 || lanes > 2) {
+            if primitive==first && sets.is_some() { plan.patches.reserve_exact((last-first).max(pairs)); }
+            if storage.is_none() && (last-first > 1 || pairs > 1) {
                 storage = Some(crate::lane::Exclusive::new(doc,self.bin().len())?);
             }
             let check = |span:&Span,width| match &storage {
                 Some(index) => index.check(span,width,"skin",doc),
                 None => span.exclusive(width,"skin",doc,self.bin().len()),
             };
-            for i in 0..lanes/2 {
+            for i in 0..pairs {
                 let mut at = |prefix| {
                     use std::fmt::Write;
                     key.clear();

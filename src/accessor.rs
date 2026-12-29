@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use crate::{Chunk, ReadError, document::number, layout::{Descriptor, Views, laid, span, size_of}};
+use crate::{Chunk, ReadError, layout::{Descriptor, Views, laid, span, size_of}};
 use serde::Deserialize;
 
 /// One accessor, resolved against the binary chunk.
@@ -52,9 +52,16 @@ fn held(bin: Chunk<'_>, view: usize, at: Range<usize>) -> Result<&[u8], ReadErro
 }
 
 pub(crate) fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result<&'a [u8], ReadError> {
-    let length = number(&document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?["byteLength"], "byteLength")?;
-    Ok(view_bytes(document, bin, view, 0, length)?.0)
+    let v = document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?;
+    whole_view(v,bin,view,crate::layout::declared(document,bin.len())?)
 }
+
+pub(crate) fn whole_view<'a>(v:&Value, bin:Chunk<'a>, view:usize, declared:usize) -> Result<&'a [u8],ReadError> {
+    held(bin,view,crate::layout::View::extent(v,view,declared)?)
+}
+
+#[path = "gather.rs"]
+mod gather;
 
 impl<'a> Accessor<'a> {
     /// Resolve a supported accessor and check physical ranges before decoding.
@@ -252,6 +259,11 @@ impl<'a> Accessor<'a> {
                 self.decode_floats(raw, o);
             }
         }
+        self.overlay_floats(range, out);
+        Ok(())
+    }
+
+    fn overlay_floats<const W:usize>(&self, range:Range<usize>, out:&mut [[f32;W]]) {
         if let Some(s) = &self.sparse
             && self.component == FLOAT && self.width == W
             && range.start == 0 && range.end == self.count {
@@ -265,56 +277,6 @@ impl<'a> Accessor<'a> {
         } else {
             self.each_sparse(range, |at, raw| self.decode_floats(raw, &mut out[at]));
         }
-        Ok(())
-    }
-
-    /// Gather rows in index order, including repeated corners. Uses the same normalization,
-    /// padding, truncation and sparse overrides as [Self::floats]. Invalid indices or a
-    /// length mismatch leave the output unchanged. Dense input needs no scratch.
-    /// Full sparse gathers can use a bounded dense array. Unordered sparse input
-    /// requires this array even for partial gathers.
-    ///
-    /// ```
-    /// # fn read(uv: &inlay::Accessor<'_>) -> Result<(),inlay::ReadError> {
-    /// let mut corners = [[0.;2];3];
-    /// uv.gather_floats(&[2,0,1], &mut corners)?;
-    /// # Ok(()) }
-    /// ```
-    pub fn gather_floats<const W:usize>(&self, indices:&[u32], out:&mut [[f32;W]]) -> Result<(),ReadError> {
-        if indices.len()!=out.len() || indices.iter().max().is_some_and(|&i| i as usize >= self.count) {
-            return Err(crate::invalid("/indices","invalid gather length or vertex index"));
-        }
-        if indices.is_empty() || W==0 { return Ok(()); }
-        let row_bytes = std::mem::size_of::<[f32;W]>();
-        if self.unordered_sparse || (self.sparse.is_some() && indices.len()>=self.count
-            && self.count<=self.limit/row_bytes) {
-            crate::budget(self.count,row_bytes,self.limit)?;
-            let mut rows = vec![[0.;W]; self.count];
-            self.floats(0..self.count,&mut rows)?;
-            for (dst,&id) in out.iter_mut().zip(indices) { *dst = rows[id as usize]; }
-            return Ok(());
-        }
-        if self.bytes.is_empty() {
-            out.fill([0.;W]);
-        } else if self.component==FLOAT && self.width==W {
-            for (dst,&id) in out.iter_mut().zip(indices) {
-                let raw = &self.bytes[id as usize*self.stride..];
-                bytemuck::bytes_of_mut(dst).copy_from_slice(&raw[..W*4]);
-            }
-        } else {
-            for (dst,&id) in out.iter_mut().zip(indices) {
-                let raw = &self.bytes[id as usize*self.stride..];
-                *dst = [0.;W];
-                self.decode_floats(raw, dst);
-            }
-        }
-        if self.sparse.is_some() {
-            for (dst,&id) in out.iter_mut().zip(indices) {
-                let at = id as usize;
-                self.each_sparse(at..at+1, |_, raw| self.decode_floats(raw, dst));
-            }
-        }
-        Ok(())
     }
 
     fn each_sparse(&self, range: std::ops::Range<usize>, mut put: impl FnMut(usize, &[u8])) {
@@ -382,6 +344,7 @@ impl<'a> Accessor<'a> {
                 }
             }
         }
+        if self.sparse.is_none() { return Ok(()); }
         self.each_sparse(range, |at, raw| (0..n).for_each(|c| out[at][c] = Self::integer_at(raw, self.component, c)));
         Ok(())
     }
@@ -440,7 +403,11 @@ impl<'a> Accessor<'a> {
         crate::budget(self.count, self.width * 4, bytes.min(self.limit))?;
         fn all<const W: usize>(a: &Accessor<'_>) -> Vec<f32> {
             let mut out = vec![[0.0f32; W]; a.count];
-            a.floats(0..a.count, &mut out).expect("exact accessor length");
+            if a.has_base() {
+                a.floats(0..a.count, &mut out).expect("exact accessor length");
+            } else {
+                a.overlay_floats(0..a.count, &mut out);
+            }
             out.into_flattened()
         }
         Ok(match self.width {
@@ -450,6 +417,21 @@ impl<'a> Accessor<'a> {
             4 => all::<4>(self),
             _ => all::<16>(self),
         })
+    }
+
+    pub(crate) fn matches_weights(&self, w: &Accessor<'_>, count: usize) -> bool {
+        self.width() == 4 && w.width() == 4 && self.count() == count && w.count() == count
+            && matches!(self.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && !self.normalized()
+            && (w.component_type() == FLOAT || (matches!(w.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && w.normalized()))
+    }
+
+    /// Check that the joint and weight streams are a matched glTF VEC4 pair.
+    /// No data is read. Palette and value checks are separate.
+    pub fn check_influence_layout(&self, weights:&Accessor<'_>) -> Result<(),ReadError> {
+        if !self.matches_weights(weights,self.count()) {
+            return Err(crate::invalid("/attributes","invalid joint and weight layout"));
+        }
+        Ok(())
     }
 
     /// Whether its components are unsigned integers.

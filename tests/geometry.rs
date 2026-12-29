@@ -263,3 +263,40 @@ fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
         }
     }
 }
+
+#[test]
+fn explicit_and_implicit_triangles_rebase_and_stop_at_limits() {
+    let mut m = make();
+    m.document_mut()["meshes"][0]["primitives"][1].as_object_mut().unwrap().remove("indices");
+    let mut faces = Vec::new();
+    for p in m.triangles(0).unwrap() {
+        assert_eq!(p.visit_triangles(p.base as u32,|t| { faces.push(t); Ok(()) }).unwrap(),1);
+        assert!(p.visit_triangles(u32::MAX-1, |_| panic!()).is_err());
+        assert!(p.visit_triangles(0, |_| Err(inlay::ReadError::Malformed("stop".into()))).is_err());
+    }
+    assert_eq!(faces,[[0,1,2],[3,4,5]]);
+    let bytes = m.to_bytes().unwrap();
+    let limited = Parsed::of_with_limits(&bytes, inlay::Limits {validation_elements:2,..Default::default()}).unwrap();
+    for p in limited.triangles(0).unwrap() {
+        assert!(matches!(p.visit_triangles(0, |_| panic!()),Err(inlay::ReadError::ValidationLimit {limit:2})));
+    }
+}
+
+#[test]
+fn ordered_and_random_sparse_gathers_match_dense_without_scratch() {
+    let mut bin = Bin::default();
+    let target = bin.morph(300,&(1..300).step_by(2).map(|i|(i,[i as f32;3])).collect::<Vec<_>>()).unwrap();
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bin.byte_length()}],
+        "accessors":bin.accessors(),"bufferViews":bin.views()});
+    let bytes = Parsed::built(Cow::Owned(doc),bin.into_pieces()).to_bytes().unwrap();
+    let m = Parsed::of_with_limits(&bytes,inlay::Limits {decoded_bytes:0,..Default::default()}).unwrap();
+    let a = m.accessor(target).unwrap();
+    for ids in [(17..149).flat_map(|i| [i,i]).collect::<Vec<_>>(), vec![299,0,1,1,83], (1..300).rev().collect()] {
+        let mut out = vec![[42.;4];ids.len()];
+        a.gather_floats(&ids,&mut out).unwrap();
+        for (i,row) in ids.into_iter().zip(out) {
+            let v = if i%2 == 0 {0.} else {i as f32};
+            assert_eq!(row,[v,v,v,0.]);
+        }
+    }
+}

@@ -129,10 +129,35 @@ fn unaligned_input_and_u32_ordering() {
     glb.extend(inlay::glb::Frame::new(&doc.to_string(),&bytes).unwrap().to_vec());
     let file=Parsed::of(&glb[1..]).unwrap();
     assert_eq!(file.positions(0).unwrap()[0][0].to_bits(),(-0f32).to_bits());
+    file.visit_positions(0,0,|start,rows| {
+        assert_eq!(start,0);
+        assert_eq!(rows[0][0].to_bits(),(-0f32).to_bits());
+        Ok(())
+    }).unwrap();
     let pos=file.accessor(p).unwrap();
     assert!(pos.visit_pairs::<3,1>(&file.accessor(ids).unwrap(),|_,_,_|unreachable!()).is_err());
     for pair in [[1u32,1],[2,1],[1,3],[0,u32::MAX]] {
         for (i,id) in pair.iter().enumerate() {bytes[off+4*i..off+4*i+4].copy_from_slice(&id.to_le_bytes());}
         assert!(inlay::Accessor::of(&doc,bytes.as_slice(),m).is_err());
     }
+}
+
+#[test]
+fn packed_visits_preserve_block_offsets_and_reject_nonfinite_rows() {
+    let mut b = Bin::default();
+    let pos = b.floats(Dimensions::Vec3, 1539, |v| {
+        for (i,p) in v.chunks_mut(3).enumerate() { p[0]=i as f32; }
+    }).unwrap();
+    let glb = b.finish_glb(json!({"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":pos}}]}]})).unwrap();
+    let mut seen = 0;
+    glb.parsed().visit_positions(0,0,|start,rows| {
+        assert_eq!(start,seen);
+        for p in rows { assert_eq!(p[0],seen as f32); seen+=1; }
+        Ok(())
+    }).unwrap();
+    assert_eq!(seen,1539);
+    let mut bytes = glb.parsed().to_bytes().unwrap();
+    let end = bytes.len();
+    bytes[end-4..].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(Parsed::of(&bytes).unwrap().visit_positions(0,0,|_,_|Ok(())).is_err());
 }

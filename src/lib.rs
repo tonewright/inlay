@@ -104,7 +104,7 @@ pub use chunk::Chunk;
 pub use editable::Editable;
 pub use finish::Glb;
 pub use format::{Component, Dimensions, MorphIndices};
-pub use geometry::InfluenceSet;
+pub use geometry::{InfluenceSet, influence_set_count};
 #[doc(inline)]
 pub use glb::json_chunk;
 pub use limits::Limits;

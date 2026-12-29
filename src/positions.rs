@@ -6,7 +6,7 @@
 use crate::format::{FLOAT, F32_VEC3_BYTES};
 use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, Result, layout::laid, document::{number, byte_field}};
+use crate::{Parsed, ReadError, Result, layout::{ViewTable, laid}, document::{number, byte_field}};
 
 type Edits<'p> = Vec<(Span, &'p [[f32;3]])>;
 
@@ -41,8 +41,8 @@ fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
 }
 
 impl Span {
-    fn resolve(doc: &Value, bin: usize, accessor: usize) -> Result<Self> {
-        let a = &doc["accessors"][accessor];
+    fn resolve(accessors:&Value, views:&ViewTable<'_>, room:usize, accessor:usize) -> Result<Self> {
+        let a = &accessors[accessor];
         if a.get("extensions").is_some() {
             return Err(ReadError::Unsupported("extended position accessor".into()));
         }
@@ -53,7 +53,7 @@ impl Span {
         let count = number(&a["count"], "vertex count")?;
         let view = number(&a["bufferView"], "position view")?;
         let offset = byte_field(a, "byteOffset")?;
-        let (bytes, stride) = laid(doc, bin, view, offset, count, F32_VEC3_BYTES)?;
+        let (bytes, stride) = laid(views, room, view, offset, count, F32_VEC3_BYTES)?;
         if count == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
             return Err(ReadError::Malformed("empty or misaligned positions".into()));
         }
@@ -80,9 +80,13 @@ pub fn bounds(points: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3])> {
 
 impl<'a> Parsed<'a> {
     fn position_spans(&self, mesh: usize) -> Result<Vec<Span>> {
+        let doc = self.document();
+        let accessors = &doc["accessors"];
+        let room = self.bin().len();
+        let views = ViewTable::new(doc,room)?;
         self.position_primitives(mesh)?.iter().map(|p| {
             let at = crate::document::attribute_id(p, "POSITION")?;
-            Span::resolve(self.document(), self.bin().len(), at)
+            Span::resolve(accessors,&views,room,at)
         }).collect()
     }
 

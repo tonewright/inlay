@@ -1,6 +1,6 @@
 # Editing skin weights and inspecting triangles
 
-**Inlay 0.11 · 2026-12-28.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
+**Inlay 0.12 · 2026-12-29.** A joint index selects a slot in the skin’s palette. The value in that slot identifies a node.
 
 ## Read the source
 
@@ -8,9 +8,10 @@
 2. Choose a mesh index and call `instances(mesh)` to find the nodes that use it. Inspect each node’s skin. Every instance of a mesh sees changes to its attributes.
 3. Use `triangles(mesh)` to read primitive descriptors. `attributes(None)` enumerates base semantics and accessor indices. `attributes(Some(target))` enumerates a morph target. Use `custom` for names beginning with an underscore.
 4. Call `attribute` for a single optional stream or `sets("TEXCOORD_", limit)` for consecutive numbered streams. Check application-specific meanings yourself.
-5. Call `corner_vertices` to expand indexed or implicit triangle corners. The stricter `triangle_indices` still requires explicit indices.
+5. Call [`visit_triangles`](STREAMS.md#visit-complete-faces) to stream whole faces or `corner_vertices` to collect their indices. Both support indexed and implicit triangles.
 6. Read `skin_joints(skin)` for the palette. If it returns `[8, 3, 12]`, joint slot `1` refers to node `3`.
-7. Call `influence_set(mesh, primitive, set, palette.len())` once per pair. Each set contains four lanes per vertex, including zero weights.
+7. Call `influence_set_count()` on the primitive. It checks that JOINTS and WEIGHTS are paired and numbered from zero without gaps. An unskinned primitive can have zero pairs. A checked primitive returns the count directly.
+8. Call `influence_set(mesh, primitive, set, palette.len())` once per pair. Each set contains four lanes per vertex, including zero weights.
 
 ## Edit an entire mesh
 

@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Inlay 0.11 · 2026-12-28.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
+**Inlay 0.12 · 2026-12-29.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
 
 ## Memory costs by operation
 
@@ -13,7 +13,8 @@
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
-| `Accessor::gather_floats` | Dense input uses caller storage only. Ordered sparse input uses binary searches for small selections. For at least one request per source row on average, it decodes once if the temporary fits the budget. Legacy unordered input always needs the dense temporary for a nonempty gather. |
+| `gather_floats`, `gather_integers`, `gather_influences` | Dense input and consecutive ranges use caller storage. Ordered sparse rows use a merge or binary searches. Large random selections can expand one stream at a time within the decode budget. Legacy unordered overlays require dense scratch for nonconsecutive requests. |
+| `triangles::Primitive::visit_triangles` | Fixed stack buffer for explicit indices. Implicit triangles use a counter. The callback owns any collected output. |
 | `check_skin_edit` | One shared storage index across primitives. No joint or weight arrays. |
 | `mesh_influences_to_bytes` | Keeps borrowed input and patches one output allocation. Promotion stages the new joint streams and clones the document. |
 | `remap_animated_morph_targets` | Clones affected animation metadata. Stages one new float stream per source output and distinct slot selection. The combined new streams must fit the decode budget. |
@@ -48,11 +49,16 @@ Run `cargo bench --locked --no-default-features --bench scaling`. The fixture sp
 one BIN piece and one piece per primitive yield identical GLBs. The last column times
 editing one primitive when each primitive belongs to a separate mesh.
 
+The selection table compares full decoding followed by indexing with direct gathers
+into preallocated columns. The animation fixture shares one sampler across two meshes
+with 32 targets and 1,000 keys. It measures parsing and remapping together, including
+both cubic tangents when present. The two meshes request either identical or different slots.
+
 The morph test alternates seven individual and batch runs on the same prepared inputs
 after verifying exact GLB equality. Times exclude initial parsing and final serialization.
 The skin table compares individual replacements, a mutable batch and direct output. It includes
 parsing and writing for each edit path. The preflight column starts from a parsed model.
-Run `python tools/history.py --baseline 0.10 --runs 3` for paired version measurements.
+Run `python tools/history.py --baseline 0.11 --runs 6 --report target/paired.md` for paired version measurements.
 The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
 separately to measure peak heap.
 
@@ -114,8 +120,14 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9 and 0.10.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9, 0.10 and 0.11.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same
-hardware and report variability. CI archives a single run per baseline as a diagnostic only.
+hardware and report variability. The harness swaps the reusable allocations on even runs.
+
+With `--report`, choose one baseline. The report shows the median of each side and the
+median of the paired percentage changes. The latter can differ from the percentage
+change between medians. A separate instrumented build measures allocation counts
+and peak live bytes. A dash means the harness only measured latency. CI posts four
+paired runs against 0.11 and archives one diagnostic run per historical version.

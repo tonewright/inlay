@@ -200,24 +200,26 @@ impl<'a> Parsed<'a> {
         if doc["asset"]["version"] != "2.0" { return Err(invalid("/asset/version", "expected glTF 2.0")); }
         let buffers = array(doc, "buffers")?;
         let size = self.bin().len();
-        if size != 0 || !buffers.is_empty() {
+        let declared = if size != 0 || !buffers.is_empty() {
             if buffers.len() != 1 || buffers[0].get("uri").is_some() { return Err(invalid("/buffers", "expected one embedded buffer")); }
             let n = number(&buffers[0]["byteLength"], "buffer length")
                 .map_err(|_| invalid("/buffers/0/byteLength", "missing buffer length"))?;
             if n == 0 || !crate::glb::matches_bin_length(n as u64, size) { return Err(invalid("/buffers/0/byteLength", "invalid BIN length")); }
-        }
+            n
+        } else { 0 };
         let views = array(doc, "bufferViews")?;
         for (i, view) in views.iter().enumerate() {
             if view["buffer"] != 0 || view["byteLength"] == 0 || buffers.is_empty() {
                 return Err(invalid(format!("/bufferViews/{i}"), "invalid buffer or view length"));
             }
-            self.view(i).map_err(|e| invalid(format!("/bufferViews/{i}"), e.to_string()))?;
+            crate::accessor::whole_view(view,self.bin(),i,declared).map_err(|e| invalid(format!("/bufferViews/{i}"), e.to_string()))?;
         }
         for image in array(doc, "images")? {
             if let Some(id) = image.get("bufferView") { index(id, views.len(), "/images/bufferView")?; }
         }
-        let mut accessors = Vec::new();
-        for (i, a) in array(doc, "accessors")?.iter().enumerate() {
+        let records = array(doc,"accessors")?;
+        let mut accessors = Vec::with_capacity(records.len());
+        for (i, a) in records.iter().enumerate() {
             let path = format!("/accessors/{i}");
             crate::layout::validate_layout(doc, a, &path).map_err(|e| match e {
                 ReadError::Malformed(reason) => invalid(&path, reason),

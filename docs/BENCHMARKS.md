@@ -1,6 +1,48 @@
 # GLB benchmark results
 
-**Measurement record · 2026-12-28.** Timings are specific to each fixture, build and machine. Use the [measurement guide](PERFORMANCE.md) to repeat the current comparisons.
+**Measurement record · 2026-12-29.** Timings are specific to each fixture, build and machine. Use the [measurement guide](PERFORMANCE.md) to repeat the current comparisons.
+
+## Version 0.12
+
+Six paired Windows runs against 0.11.0 at `76eb03e`, with default features disabled.
+The fixture has 60,000 vertices. The tests shared one release binary on one logical
+CPU of an i9-13900KF with Rust 1.95. Other builds were active. The times are separate
+medians in microseconds. The change is the median percentage across paired runs.
+The last column counts runs where 0.12 took longer.
+
+| Operation | 0.11 | 0.12 | Change | Slower runs |
+| --- | ---: | ---: | ---: | ---: |
+| Position edit preflight, 1 primitive | 0.71 | 0.77 | +5.0% | 5/6 |
+| Position edit preflight, 100 primitives | 60.14 | 47.04 | -24.0% | 0/6 |
+| Position edit preflight, 400 primitives | 249.70 | 171.37 | -26.9% | 1/6 |
+| Visit packed positions | 64.33 | 15.38 | -76.9% | 0/6 |
+| Visit strided positions | 95.39 | 56.92 | -42.1% | 0/6 |
+| Expand one sparse target, indexed reader | 54.81 | 40.89 | -21.5% | 0/6 |
+| Read one set of joints and weights | 483.83 | 427.21 | -17.8% | 1/6 |
+| Validate packed storage | 38.37 | 36.38 | -6.5% | 0/6 |
+| Read indices, strided fixture | 26.41 | 27.72 | +5.0% | 5/6 |
+| Assemble a fresh vector, packed fixture | 343.25 | 368.85 | +5.6% | 5/6 |
+| Assemble a fresh vector, strided fixture | 771.11 | 766.50 | +2.4% | 3/6 |
+| Reuse a vector, strided fixture | 113.39 | 111.29 | -1.3% | 2/6 |
+
+For 400 primitives, preflight used one fewer allocation and 9,600 fewer peak bytes.
+The visitor borrows aligned packed positions directly. For strided, unaligned or
+sparse input it decodes blocks into stack storage. Both paths check finite values.
+The [assembly comparison](../README.md#comparison-with-gltf-rs) uses the default features.
+Exchanging the reusable buffers between runs reduces sensitivity to allocation placement.
+
+### Selected rows and animated weights
+
+Median of three [scaling runs](PERFORMANCE.md#measure-many-primitives-and-targets).
+Reading every fourth skin row from 60,000 vertices took 49.11 µs with `gather_influences`
+and 662.12 µs when decoding all rows into temporary arrays and then selecting.
+Both paths start from resolved accessors with the destination allocated. Gathering
+those rows and visiting implicit triangles each allocated zero bytes.
+
+Two meshes shared a 1,000-key cubic weight sampler with 32 targets. Parsing and
+remapping took 56.69 µs when both meshes kept the same two slots and
+77.75 µs when the second mesh kept a different selection.
+The shared case used 482,712 peak live bytes, including the parsed model.
 
 ## Version 0.11
 
@@ -117,81 +159,4 @@ percentage changes, calculated before combining runs. Packed parsing took 1.5% l
 The 0.8 comparison used five paired runs. Visiting 4,616 nonzero deltas on a resolved sparse accessor used zero heap allocations.
 The reusable geometry index peaked at 2,710 bytes on the 60,000-vertex ten-target fixture. Use [the historical comparison](PERFORMANCE.md#compare-versions) to rerun the older versions.
 
-## Version 0.7
-
-On the 60,000-vertex skin fixture the direct writer lowered measured peak live
-heap from 3,851,957 to 1,932,061 bytes. Visiting the skin stream used 62 bytes of peak heap versus
-1,440,062 for collection. These numbers exclude input data and application-owned results.
-Compact IDs saved 9,232 bytes for a single new 4,616-row target in a 60,000-vertex mesh.
-
-### Assembly from an owned BIN
-
-Inlay 0.7 `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
-final file length before filling the vector. Inlay moves the BIN inside that allocation. gltf-rs 1.4.1
-receives the same owned vector and creates a separate output with `Glb::to_vec`. Both yield identical
-contiguous files. Inlay 0.6 at `9ddb6fd` used `Frame::to_vec` for this comparison.
-
-Each cell shows median microseconds for the new path / Inlay 0.6 / gltf-rs. The Windows probe used
-Rust 1.95.0 on an i9-13900KF, with default Inlay features disabled. It rotated the order of the three
-implementations over 21 batches and took the median of three runs under varying machine load.
-The first row excludes preparing and dropping buffers. The second includes allocating, filling and
-dropping the BIN and output. See [measurements](PERFORMANCE.md) for the in-tree end-to-end benchmark.
-
-| Workload | 1.58 MB packed | 2.78 MB strided | 28.99 MB strided |
-| --- | ---: | ---: | ---: |
-| Assemble owned BIN | 322 / 579 / 583 | 556 / 1,019 / 1,012 | 6,071 / 10,265 / 10,384 |
-| Stage BIN and assemble | 793 / 1,157 / 1,148 | 1,663 / 2,205 / 2,208 | 17,131 / 22,661 / 22,497 |
-
-The ownership distinction matters. On the 2.78 MB fixture the same probe measured 785 / 779 µs
-for a fresh vector from borrowed chunks and 166 / 166 µs for a separate reused output, Inlay / gltf-rs.
-These cases use different memory and cache states. Prefer a separate reusable destination when available.
-The 11.7 kB reused case still favored gltf-rs by 10 ns.
-
-## Version 0.6
-
-The paired Windows harness on an i9-13900KF with Rust 1.95 compared Inlay and gltf-rs 1.4.1.
-For a separate 1,920,724-byte skinned input the same release harness measured the following.
-Peak heap includes all live allocations inside the operation. Inputs and the caller's edit rows are excluded.
-
-| Operation | Median µs | Peak bytes |
-| --- | ---: | ---: |
-| Decode JSON prefix into Value | 8.80 | 11,233 |
-| Inspect triangle descriptors on an open model | 0.43 | 376 |
-| Read one influence set | 507.19 | 1,440,062 |
-| Parse and apply identical rows | 226.90 | 11,361 |
-| Parse and change the first joint | 731.76 | 1,931,337 |
-| Parse and append a joint with an explicit bind | 11.42 | 13,483 |
-
-Both 0.5 and 0.6 used 99,587 peak bytes for the 128-primitive geometry index plus positions and
-96,368 for the large strided stream. A no-op weight edit compares existing storage and retains the
-borrowed BIN. A changed edit copies borrowed bytes once. These numbers include neither I/O nor
-mesh name resolution. Expect run-to-run variance on a shared machine, especially for fresh allocations.
-
-A separate release executable linked both 0.5 (`9e852fa`) and 0.6. For each of three runs it alternated
-versions over 31 batches of at least 6 ms per operation on identical 60,000-vertex fixtures.
-Median within-run changes in time ranged from −1.8% to +3.3% over 23 comparisons. Packed and strided
-streaming changed by −1.1% and less than 0.1% respectively. The largest increases were skin reads
-(+3.3%) and assembly into reused storage on the packed fixture (+3.2%). These results describe the
-shared machine under load and do not establish that either release is faster on every workload.
-
-## Version 0.5
-
-The Windows run on an Intel Core i9-13900KF used the same compiler, alternating batches and fixtures
-as 0.4. Machine load differed across runs. Compare libraries within each cell, in microseconds per
-operation, Inlay / gltf-rs.
-
-| Operation | 300 packed | 60,000 packed | 60,000 strided |
-| --- | ---: | ---: | ---: |
-| Parse and rename | 9.78 / 24.67 | 6.64 / 16.13 | 6.47 / 15.65 |
-| Open and read positions | 11.67 / 18.47 | 125.97 / 463.15 | 173.29 / 471.18 |
-| Read indexed positions | 0.56 / 2.38 | 111.98 / 452.91 | 160.64 / 459.71 |
-| Read triangle indices | 0.51 / 1.09 | 43.71 / 189.59 | 48.87 / 197.48 |
-| Expand sparse morph | 0.30 / 1.92 | 57.51 / 359.45 | 65.19 / 367.43 |
-| Assemble fresh | 0.34 / 0.34 | 284.19 / 283.06 | 528.71 / 540.12 |
-| Assemble reused | 0.17 / 0.17 | 76.46 / 74.91 | 146.47 / 146.06 |
-
-The 128-primitive fixture took 75.83 / 141.96 µs to parse and rename and 111.79 / 137.24 µs to open and
-collect positions. The large strided fixture kept the same peak heap for streaming all positions
-(96,368 bytes) and one 720,000-byte allocation for reading them. The borrowed frame allocated nothing.
-
-See [0.3 and 0.4](EARLY-BENCHMARKS.md) for the original synthetic fixtures and strided edits.
+See [0.3 through 0.7](EARLY-BENCHMARKS.md) for earlier measurements.

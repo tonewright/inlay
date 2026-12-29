@@ -19,10 +19,27 @@ pub struct InfluenceSet {
     pub weights: Vec<[f32; 4]>,
 }
 
-pub(crate) fn check_joints(j: &Accessor<'_>, w: &Accessor<'_>, count: usize) -> bool {
-    j.width() == 4 && w.width() == 4 && j.count() == count && w.count() == count
-        && matches!(j.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && !j.normalized()
-        && (w.component_type() == FLOAT || (matches!(w.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && w.normalized()))
+/// Count consecutive JOINTS_n and WEIGHTS_n pairs in a primitive's attributes.
+/// Returns zero for unskinned attributes. Rejects gaps, unmatched sets and
+/// noncanonical suffixes. Accessor layouts and palette bounds are checked on read.
+///
+/// ```
+/// let attrs = serde_json::json!({"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2});
+/// assert_eq!(inlay::influence_set_count(&attrs).unwrap(),1);
+/// ```
+pub fn influence_set_count(attributes:&serde_json::Value) -> Result<usize> {
+    let bad = || invalid("/attributes","expected consecutive JOINTS and WEIGHTS pairs");
+    let mut total = 0usize;
+    let mut maximum = 0;
+    for key in attributes.as_object().ok_or_else(bad)?.keys() {
+        let Some(s) = key.strip_prefix("JOINTS_").or_else(|| key.strip_prefix("WEIGHTS_")) else { continue };
+        if s.starts_with(['+', '0']) && s != "0" { return Err(bad()); }
+        maximum = maximum.max(s.parse::<usize>().map_err(|_| bad())?);
+        total += 1;
+    }
+    // With unique canonical keys there are exactly two slots at each index.
+    if total != 0 && (!total.is_multiple_of(2) || maximum != total/2-1) { return Err(bad()); }
+    Ok(total/2)
 }
 
 pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output: Option<&mut Vec<u32>>) -> Result<()> {
@@ -37,7 +54,11 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
     })
 }
 
-pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+    read_blocks::<1024>(a,vertices,path,visit)
+}
+
+pub(crate) fn read_blocks<const N:usize>(a:&Accessor<'_>, vertices:usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     // glTF reserves the largest index of each component type for primitive restart.
     let restart = match a.component_type() {
@@ -46,7 +67,7 @@ pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut vis
         _ => u32::MAX,
     };
     let limit = vertices.min(restart as usize) as u32;
-    let mut ids = [0; 1024];
+    let mut ids = [0; N];
     for start in (0..a.count()).step_by(ids.len()) {
         let end = start.saturating_add(ids.len()).min(a.count());
         let block = &mut ids[..end - start];
@@ -63,7 +84,7 @@ pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut vis
 
 pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: usize,
     path: &str, mut output: Option<&mut InfluenceSet>) -> Result<()> {
-    if !check_joints(j, w, n) { return Err(invalid(path, "invalid joint or weight layout")); }
+    if !j.matches_weights(w,n) { return Err(invalid(path, "invalid joint or weight layout")); }
     budget(n, JOINTS_U16_BYTES + WEIGHTS_BYTES, if output.is_some() { j.decode_limit() } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output {
         out.joints.reserve_exact(n);
@@ -88,10 +109,14 @@ pub(crate) fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palett
         let weights = &mut weights[..end - start];
         j.integers(start..end, ids)?;
         w.floats(start..end, weights)?;
-        if let Some(i) = ids.iter().position(|v| v.iter().any(|&id| id as usize >= palette)) {
+        let bad_id = |&id:&u32| id as usize >= palette;
+        if ids.as_flattened().iter().fold(false, |bad,id| bad | bad_id(id))
+            && let Some(i) = ids.iter().position(|v| v.iter().any(bad_id)) {
             return Err(invalid(path, format!("invalid joint at vertex {}", start + i)));
         }
-        if let Some(i) = weights.iter().position(|row| row.iter().any(|v| !(0.0..=1.0).contains(v))) {
+        let bad_weight = |&v:&f32| !(0.0..=1.0).contains(&v);
+        if weights.as_flattened().iter().fold(false, |bad,w| bad | bad_weight(w))
+            && let Some(i) = weights.iter().position(|row| row.iter().any(bad_weight)) {
             return Err(invalid(path, format!("invalid weights at vertex {}", start + i)));
         }
         visit(start,ids,weights)?;
@@ -238,7 +263,7 @@ impl Parsed<'_> {
         visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
         let (j, w, n) = self.influence_streams(mesh, primitive, set)?;
         let path=format!("/meshes/{mesh}/primitives/{primitive}/attributes");
-        if !check_joints(&j,&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
+        if !j.matches_weights(&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
         self.check_work(n)?;
         influence_blocks(&j,&w,n,palette,&path,visit)
     }
@@ -320,16 +345,25 @@ impl Accessor<'_> {
     }
 
     pub(crate) fn position_blocks(&self,mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
-        let a=self;
-        let mut rows=[[0.;3]; XYZ_BLOCK_ROWS];
-        for start in (0..a.count()).step_by(rows.len()) {
-            let end=start.saturating_add(rows.len()).min(a.count());
-            let part=&mut rows[..end-start];
-            a.floats(start..end,part)?;
-            if !part.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/POSITION","nonfinite position"));}
-            visit(start,part)?;
+        let mut emit = |start, part:&[[f32;3]]| {
+            if part.as_flattened().iter().fold(false, |bad,v| bad | !v.is_finite()) {
+                return Err(invalid("/POSITION","nonfinite position"));
+            }
+            visit(start,part)
+        };
+        if self.stride()==F32_VEC3_BYTES && self.has_base() && !self.is_sparse()
+            && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(self.dense_xyz()?) {
+            for (i,part) in rows.chunks(XYZ_BLOCK_ROWS).enumerate() { emit(i*XYZ_BLOCK_ROWS,part)?; }
+        } else {
+            let mut rows=[[0.;3]; XYZ_BLOCK_ROWS];
+            for start in (0..self.count()).step_by(rows.len()) {
+                let end=start.saturating_add(rows.len()).min(self.count());
+                let part=&mut rows[..end-start];
+                self.floats(start..end,part)?;
+                emit(start,part)?;
+            }
         }
-        Ok(a.count())
+        Ok(self.count())
     }
 
 }

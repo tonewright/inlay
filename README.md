@@ -30,7 +30,8 @@ external resources or image loading, see [gltf-rs](https://docs.rs/gltf/1.4.1/gl
 | Extract positions, indices or custom attributes | `GeometryReader::of` | [Geometry](docs/VALIDATION.md#read-geometry) |
 | Check a file or edit geometry | `Parsed::validated` | [Validation](docs/VALIDATION.md#validation-scope) |
 | Change JSON while borrowing the BIN | `Editable::of` | [File layout](docs/FORMAT.md) |
-| Read attributes in corner order | `Accessor::gather_floats` | [Indexed reads](docs/STREAMS.md#gather-triangle-corners) |
+| Read selected vertex rows | `gather_floats`, `gather_integers`, `gather_influences` | [Indexed reads](docs/STREAMS.md#gather-triangle-corners) |
+| Stream indexed or implicit faces | `visit_triangles` | [Triangles](docs/STREAMS.md#visit-complete-faces) |
 | Edit joint weights | `check_skin_edit`, `mesh_influences_to_bytes` | [Skinning](docs/SKIN.md) |
 | Read custom vertex IDs | `Parsed::vertex_ids` | [Vertex identity](docs/FORMAT.md#vertex-identity) |
 | Append or reorder morphs | `append_sparse_morphs`, `remap_animated_morph_targets` | [Morph targets](docs/VALIDATION.md#add-a-position-morph) |
@@ -46,7 +47,7 @@ and commit `Cargo.lock` to keep the resolved revision.
 
 ```toml
 [dependencies]
-inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.11" }
+inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.12" }
 ```
 
 Set `default-features = false` to omit `Editable` and its sonic-rs dependency.
@@ -80,31 +81,31 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 
 ## Performance
 
-Writing skin weights for 60,000 vertices across 400 primitives took **4.84 ms** with
-`mesh_influences_to_bytes` and **194.58 ms** with one replacement per primitive.
-Both paths produced identical files. On a packed mesh of the same size, appending one
-position morph took **130 µs** in 0.11 and **319 µs** in 0.10, excluding parsing and output.
+For 60,000 vertices split across 400 primitives, checking a position edit took
+**26.9% less time** in 0.12 than in 0.11 (median paired change). Reading 15,000 selected skin rows into
+caller buffers used **zero heap allocations**. See [measurements and fixtures](docs/BENCHMARKS.md#version-012).
 
 ### Comparison with gltf-rs
 
 Median microseconds for a 2.78 MB GLB with 60,000 vertices, a 32-byte stride and ten
 sparse targets. Lower is faster.
 
-| Operation | Inlay 0.11 | gltf-rs 1.4.1 |
+| Operation | Inlay 0.12 | gltf-rs 1.4.1 |
 | --- | ---: | ---: |
-| Parse JSON and rename a mesh | 7.27 | 17.74 |
-| Open and read positions | 107.05 | 468.87 |
-| Read positions from an open model | 92.28 | 448.59 |
-| Read indices from an open model | 18.00 | 155.80 |
-| Expand a sparse morph | 32.28 | 406.30 |
-| Assemble into a new vector | 658.99 | 646.32 |
-| Assemble into a reused vector | 105.66 | 103.71 |
-| Prepare an owned BIN and assemble | 1,175.79 | 1,738.31 |
+| Parse JSON and rename a mesh | 4.16 | 9.37 |
+| Open and read positions | 86.57 | 372.95 |
+| Read positions from an open model | 76.25 | 357.35 |
+| Read indices from an open model | 13.41 | 98.33 |
+| Expand a sparse morph | 22.20 | 334.56 |
+| Assemble into a new vector | 461.10 | 449.83 |
+| Assemble into a reused vector | 89.47 | 87.78 |
+| Prepare an owned BIN and assemble | 745.35 | 1,209.16 |
 
-Six paired runs with default features on one logical CPU of a Windows i9-13900KF, Rust 1.95,
-with other builds active. The rename excludes serialization. Geometry reads use `GeometryReader`.
-Inlay took less time in 2 of 6 fresh assembly runs and 1 of 6 reused-buffer runs.
-With an owned BIN, `wrap_bin` reused the allocation and won 6 of 6 runs.
+Six paired runs on one logical CPU of a Windows i9-13900KF, Rust 1.95, with other builds
+active. The rename excludes serialization. Geometry reads use `GeometryReader`.
+Inlay took less time in one of six fresh assembly runs and two of six reused-buffer runs.
+Both libraries copy the borrowed BIN into the output. If you already own the BIN,
+`wrap_bin` can reuse its allocation. That path was faster in all six runs.
 
 [Reproduce the comparison](docs/PERFORMANCE.md#compare-with-gltf-rs) · [Version comparisons](docs/BENCHMARKS.md)
 
