@@ -16,6 +16,10 @@ fn batch<T>(f: &mut impl FnMut() -> T) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / count as f64
 }
 
+fn timing(name:&str, current:f64, baseline:f64) {
+    println!("{name:22} {current:>12} us {baseline:>12} us {:6.2}x", baseline/current);
+}
+
 fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl FnMut() -> T) {
     assert!(ours() == other(), "{name} outputs differ");
     if cfg!(feature="allocation-counter") {
@@ -40,7 +44,7 @@ fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl F
     }
     a.sort_by(f64::total_cmp);
     b.sort_by(f64::total_cmp);
-    println!("{name:22} {:10.2} us {:10.2} us {:6.2}x", a[7], b[7], b[7] / a[7]);
+    timing(name,a[7],b[7]);
 }
 
 
@@ -101,7 +105,7 @@ fn main() {
         }
         current.sort_by(f64::total_cmp);
         baseline.sort_by(f64::total_cmp);
-        println!("{:22} {:10.2} us {:10.2} us {:6.2}x","append only",current[15],baseline[15],baseline[15]/current[15]);
+        timing("append only",current[15],baseline[15]);
         let (doc,bin)=inlay::chunks(&f).unwrap();
         let cut=doc["bufferViews"][1]["byteOffset"].as_u64().unwrap() as usize;
         macro_rules! segmented {

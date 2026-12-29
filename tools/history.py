@@ -51,6 +51,10 @@ def measure(project, *flags, swap=False):
     return data.splitlines()
 
 
+def micros(value):
+    return f"{value:.4f}" if value < 1 else f"{value:.2f}"
+
+
 def report(samples, heap):
     timings = {}
     memory = {}
@@ -78,7 +82,7 @@ def report(samples, heap):
             delta = f"{statistics.median(ratios):+.1f}%" if len(ratios)==runs else "n/a"
             slower = sum(x>y for x,y in pairs)
             alloc, peak = memory.get((case,name), ("—", "—"))
-            print(f"| {case} | {name} | {a:.2f} | {b:.2f} | {delta} | {slower}/{runs} | {alloc} | {peak} |", file=out)
+            print(f"| {case} | {name} | {micros(a)} | {micros(b)} | {delta} | {slower}/{runs} | {alloc} | {peak} |", file=out)
 
 
 target = root / "target/history"

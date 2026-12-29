@@ -127,7 +127,8 @@ documents once. The last column divides historical time by current time. Use sev
 hardware and report variability. The harness swaps the reusable allocations on even runs.
 
 With `--report`, choose one baseline. The report shows the median of each side and the
-median of the paired percentage changes. The latter can differ from the percentage
+median of the paired percentage changes. It computes the changes and slower-run counts
+before rounding timings for display. The median change can differ from the percentage
 change between medians. A separate instrumented build measures allocation counts
 and peak live bytes. A dash means the harness only measured latency. CI posts four
 paired runs against 0.11 and archives one diagnostic run per historical version.
