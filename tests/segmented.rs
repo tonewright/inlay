@@ -129,6 +129,29 @@ fn compare_every_byte_around_offset_positions() -> Result {
 }
 
 #[test]
+fn only_selected_position_bounds_may_change() -> Result {
+    let file=segmented(&[0,1,2],3,3);
+    let mut source=file.parsed();
+    let accessors=source.document_mut()["accessors"].as_array_mut().unwrap();
+    accessors.push(accessors[0].clone());
+    let bytes=source.to_bytes()?;
+    let mut edit=Parsed::of(&bytes)?;
+    edit.document_mut()["accessors"][1].as_object_mut().unwrap().remove("min");
+    source.check_position_changes(&edit,0)?;
+    edit.check_position_changes(&source,0)?;
+    for index in 0..3 {
+        let mut edit=Parsed::of(&bytes)?;
+        edit.document_mut()["accessors"][index]["name"]=json!("extra");
+        assert!(source.check_position_changes(&edit,0).is_err());
+        assert!(edit.check_position_changes(&source,0).is_err());
+    }
+    let mut edit=Parsed::of(&bytes)?;
+    edit.document_mut()["accessors"].as_array_mut().unwrap().pop();
+    assert!(source.check_position_changes(&edit,0).is_err());
+    Ok(())
+}
+
+#[test]
 fn stream_and_compare_with_different_segment_boundaries() -> Result {
     for stride in [3,4,7,8,63] {
         let f=segmented(&[0,1,2],3000,stride);
@@ -172,9 +195,6 @@ fn stream_and_compare_with_different_segment_boundaries() -> Result {
         }
         let mut other=Parsed::of(&out)?;
         other.document_mut()["meshes"][0]["primitives"][0]["attributes"]["_ALIAS"]=json!(1);
-        assert!(f.parsed().check_position_changes(&other,0).is_err());
-        let mut other=Parsed::of(&out)?;
-        other.document_mut()["accessors"][1]["name"]=json!("changed");
         assert!(f.parsed().check_position_changes(&other,0).is_err());
     }
     Ok(())

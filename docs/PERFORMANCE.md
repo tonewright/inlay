@@ -129,8 +129,9 @@ hardware and report variability. The harness swaps the reusable allocations on e
 Use `compare edit` and `compare pieces` to measure `check_position_changes` with
 contiguous and segmented source data. Both compare a prebuilt edit with the source.
 The 32-byte fixture has 12 bytes of XYZ and 20 unrelated bytes per vertex. The reader
-compares those unrelated bytes in place. Compare results on the same CPU model
-and record the runner's processor when comparing CI jobs.
+compares those unrelated bytes in place. For a single position accessor, it also
+compares the other accessors directly without allocating a set of indices.
+Record the CPU model for each CI job and compare results on the same model.
 
 With `--report`, choose one baseline. The report shows the median of each side and the
 median of the paired percentage changes. It computes the changes and slower-run counts

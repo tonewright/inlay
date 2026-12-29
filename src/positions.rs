@@ -57,12 +57,19 @@ fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
     if a.len()!=b.len() || a.iter().any(|(k,v)| k!="accessors" && b.get(k)!=Some(v)) {return false;}
     let (Some(a),Some(b)) = (left["accessors"].as_array(),right["accessors"].as_array()) else {return false};
     if a.len()!=b.len() {return false;}
+    let same_position = |x:&Value,y:&Value| {
+        let (Some(x),Some(y)) = (x.as_object(),y.as_object()) else {return false};
+        let bound = |k:&str| k=="min" || k=="max";
+        x.iter().all(|(k,v)| bound(k) || y.get(k)==Some(v))
+            && y.keys().all(|k| bound(k) || x.contains_key(k))
+    };
+    if let [s] = spans {
+        let i = s.accessor;
+        return a[..i]==b[..i] && same_position(&a[i],&b[i]) && a[i+1..]==b[i+1..];
+    }
     let allowed: std::collections::BTreeSet<_> = spans.iter().map(|s|s.accessor).collect();
     a.iter().zip(b).enumerate().all(|(id,(x,y))| {
-        if !allowed.contains(&id) {return x==y;}
-        let (Some(x),Some(y)) = (x.as_object(),y.as_object()) else {return false};
-        let same = |k:&str| k=="min" || k=="max" || x.get(k)==y.get(k);
-        x.keys().chain(y.keys()).all(|k|same(k))
+        if allowed.contains(&id) {same_position(x,y)} else {x==y}
     })
 }
 
