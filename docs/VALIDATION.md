@@ -64,7 +64,7 @@ Format `{error}` for display. It escapes control characters and keeps the origin
 
 | Error | Caller action |
 | --- | --- |
-| `Invalid { path, reason }` | Use the pointer and constraint. Sampler paths are relative to the selected animation in `Samplers` and the document in `animation_channels`. |
+| `Invalid { path, reason }` | Use the pointer and constraint. Sampler paths start at the selected animation in `Samplers`. Accessor paths and errors from `Parsed` animation methods start at the document root. |
 | `Malformed` | Inspect framing and required fields. |
 | `Unsupported` | Choose another representation or keep the source read-only. |
 | `Limit` | Use a smaller range or an explicit output budget where available. |

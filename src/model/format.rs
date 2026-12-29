@@ -94,10 +94,16 @@ impl TryFrom<u64> for Component {
     type Error = ReadError;
 
     fn try_from(code: u64) -> Result<Self, ReadError> {
+        Self::checked(code, || "/accessors/componentType".into())
+    }
+}
+
+impl Component {
+    pub(crate) fn checked(code: u64, path: impl FnOnce() -> String) -> Result<Self, ReadError> {
         match code {
             BYTE => Ok(Self::I8), UNSIGNED_BYTE => Ok(Self::U8), SHORT => Ok(Self::I16),
             UNSIGNED_SHORT => Ok(Self::U16), UNSIGNED_INT => Ok(Self::U32), FLOAT => Ok(Self::F32),
-            _ => Err(invalid("/accessors/componentType", format!("unknown component {code}"))),
+            _ => Err(invalid(path(), format!("unknown component {code}"))),
         }
     }
 }

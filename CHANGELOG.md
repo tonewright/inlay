@@ -9,6 +9,7 @@ The public API is unchanged. Match `ReadError` variants for control flow. [Messa
 - Format errors on one line and escape control characters without changing JSON pointers or I/O sources.
 - Report JSON parser locations consistently and preserve the failing accessor field during storage validation.
 - Identify the sampler, channel or accessor involved in an animation error. The examples print failures to standard error.
+- Check each animation clock once per validation pass. Reject nonfinite base values hidden by sparse clock overrides.
 - Group readers, editors, storage, assembly and validation by responsibility. Include nested modules in coverage reports.
 
 ## 0.12.0

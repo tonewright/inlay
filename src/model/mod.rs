@@ -8,6 +8,7 @@ pub(crate) mod layout;
 mod limits;
 
 pub use animation::{Interpolation, Property};
+pub(crate) use animation::Clip;
 pub use format::{Component, Dimensions, MorphIndices};
 pub use document::influence_set_count;
 pub use limits::{DEFAULT_DECODE_BYTES, Limits};

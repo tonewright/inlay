@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::model::{document::{array, index}, format::FLOAT};
+use crate::model::{Clip, document::{array, index}, format::FLOAT};
 use crate::{Interpolation, Parsed, Property, Result, invalid};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,9 +49,9 @@ impl<'a> Track<'a> {
     }
 
     /// Find the preceding or exact key in logarithmic time, clamping to the endpoints.
-    /// Rejects unordered clocks and nonfinite queries. No pose interpolation is performed.
+    /// Rejects negative or unordered clocks and nonfinite queries. No pose interpolation is performed.
     pub fn key_at(self, seconds:f32) -> Result<Key<'a>> {
-        if !self.ordered { return Err(invalid("/input", "key lookup requires strictly increasing times")); }
+        if !self.ordered { return Err(invalid("/input", "key lookup requires nonnegative, strictly increasing times")); }
         if !seconds.is_finite() { return Err(invalid("", "query time must be finite")); }
         self.key(self.times.partition_point(|&v|v<=seconds).saturating_sub(1))
             .ok_or_else(|| invalid("/input", "expected at least one key"))
@@ -77,7 +77,7 @@ impl Parsed<'_> {
     /// Start a selective sampler reader with an aggregate decoded byte budget.
     /// Individual accessor limits also apply. No arrays are decoded until [Samplers::load_clock] or [Samplers::load].
     pub fn samplers(&self, animation:usize, bytes:usize) -> Result<Samplers<'_>> {
-        let sources=array(&self.document()["animations"][animation],"samplers")?;
+        let sources = Clip::get(self.document(), animation)?.samplers()?;
         if sources.is_empty() { return Err(invalid(format!("/animations/{animation}/samplers"), "expected at least one sampler")); }
         Ok(Samplers {file:self,sources,inputs:BTreeMap::new(),layouts:BTreeMap::new(),streams:BTreeMap::new(),
             ordered:BTreeMap::new(),remaining:bytes})
@@ -87,7 +87,7 @@ impl Parsed<'_> {
 impl Samplers<'_> {
     fn resolve(&mut self, id:usize) -> Result<()> {
         if let std::collections::btree_map::Entry::Vacant(slot)=self.streams.entry(id) {
-            let a=self.file.accessor(id)?;
+            let a=self.file.accessor(id).map_err(|e| e.in_accessor(id))?;
             let width=a.width();
             crate::budget(a.count(),width*4,self.remaining)?;
             let values=a.values()?;

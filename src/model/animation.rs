@@ -2,8 +2,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT};
-use crate::Dimensions;
+use super::document::{array, array_at, index};
+use crate::{Dimensions, Result};
 use serde_json::Value;
+
+pub(crate) struct Clip<'a> {
+    id: usize,
+    value: &'a Value,
+}
+
+impl<'a> Clip<'a> {
+    pub(crate) fn new(id: usize, value: &'a Value) -> Self { Self { id, value } }
+
+    pub(crate) fn get(doc: &'a Value, id: usize) -> Result<Self> {
+        let value = array(doc, "animations")?.get(id)
+            .ok_or_else(|| crate::invalid(format!("/animations/{id}"), "missing animation"))?;
+        Ok(Self::new(id, value))
+    }
+
+    pub(crate) fn samplers(&self) -> Result<&'a [Value]> {
+        array_at(self.value, "samplers", || format!("/animations/{}/samplers", self.id))
+    }
+
+    pub(crate) fn channels(&self) -> Result<&'a [Value]> {
+        array_at(self.value, "channels", || format!("/animations/{}/channels", self.id))
+    }
+
+    pub(crate) fn streams(&self, i: usize, sampler: &Value, count: usize) -> Result<(usize, usize)> {
+        let field = |key: &str| index(&sampler[key], count, format_args!("/animations/{}/samplers/{i}/{key}", self.id));
+        Ok((field("input")?, field("output")?))
+    }
+
+    pub(crate) fn sampler(&self, i: usize, channel: &Value, count: usize) -> Result<usize> {
+        index(&channel["sampler"], count, format_args!("/animations/{}/channels/{i}/sampler", self.id))
+    }
+
+    pub(crate) fn node(&self, i: usize, target: &Value, count: usize) -> Result<usize> {
+        index(&target["node"], count, format_args!("/animations/{}/channels/{i}/target/node", self.id))
+    }
+}
 
 /// glTF interpolation record layout. Evaluation belongs to the caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,7 +59,7 @@ impl Interpolation {
         match self { Self::Step => "STEP", Self::Linear => "LINEAR", Self::CubicSpline => "CUBICSPLINE" }
     }
 
-    pub(crate) fn read(s: &Value, path: impl ToString) -> crate::Result<Self> {
+    pub(crate) fn read(s: &Value, path: impl ToString) -> Result<Self> {
         match s.get("interpolation").map_or(Some("LINEAR"), Value::as_str) {
             Some("STEP") => Ok(Self::Step),
             Some("LINEAR") => Ok(Self::Linear),

@@ -7,10 +7,14 @@ use serde_json::Value;
 use crate::{invalid, ReadError, Result};
 
 pub(crate) fn array<'a>(parent: &'a Value, key: &str) -> Result<&'a [Value]> {
+    array_at(parent, key, || format!("/{key}"))
+}
+
+pub(crate) fn array_at<'a>(parent: &'a Value, key: &str, path: impl FnOnce() -> String) -> Result<&'a [Value]> {
     match parent.get(key) {
         None => Ok(&[]),
         Some(Value::Array(a)) => Ok(a),
-        _ => Err(invalid(format!("/{key}"), "expected an array")),
+        _ => Err(invalid(path(), "expected an array")),
     }
 }
 

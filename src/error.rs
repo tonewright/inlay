@@ -41,6 +41,14 @@ pub enum ReadError {
 
 impl ReadError {
     #[cold]
+    pub(crate) fn in_accessor(self, id: usize) -> Self {
+        match self {
+            Self::Malformed(reason) => Self::Malformed(format!("/accessors/{id}: {reason}")),
+            other => other,
+        }
+    }
+
+    #[cold]
     pub(crate) fn at(self, path: impl Into<String>) -> Self {
         match self {
             Self::Malformed(reason) => invalid(path, reason),

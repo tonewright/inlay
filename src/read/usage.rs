@@ -52,8 +52,8 @@ pub fn accessor_uses<'a>(doc: &'a Value, mut visit: impl FnMut(usize, AccessorRo
             }
         }
     }
-    for a in array(doc, "animations")? {
-        for s in array(a, "samplers")? {
+    for (i, a) in array(doc, "animations")?.iter().enumerate() {
+        for s in crate::model::Clip::new(i, a).samplers()? {
             for k in ["input","output"] { mark(&s[k], AccessorRole::Animation)?; }
         }
     }
@@ -95,9 +95,9 @@ pub fn instance_counts(doc: &Value, mut visit: impl FnMut(PrimitiveCounts) -> Re
     let accessors = array(doc, "accessors")?;
     let count = |id: &Value| accessors[index(id, accessors.len(), "/accessors")?]["count"].as_u64()
         .filter(|&n| n <= u32::MAX as u64).ok_or_else(|| invalid("/accessors", "expected u32 count"));
-    for node in array(doc, "nodes")? {
+    for (i, node) in array(doc, "nodes")?.iter().enumerate() {
         let Some(id) = node.get("mesh") else { continue };
-        let mesh = &meshes[index(id, meshes.len(), "/nodes/mesh")?];
+        let mesh = &meshes[index(id, meshes.len(), format_args!("/nodes/{i}/mesh"))?];
         let parts = array(mesh, "primitives")?;
         if parts.is_empty() { return Err(invalid("/meshes", "missing primitives")); }
         for p in parts {

@@ -91,10 +91,7 @@ impl<'a> Accessor<'a> {
         }
         let width = a.width;
         let component = a.component_type;
-        let element = size_of(component).map_err(|error| match error {
-            ReadError::Invalid { reason, .. } => crate::invalid(format!("/accessors/{at}/componentType"), reason),
-            other => other,
-        })? * width;
+        let element = crate::Component::checked(component, || format!("/accessors/{at}/componentType"))?.bytes() * width;
         let normalized = a.normalized;
         if normalized && matches!(component, FLOAT | UNSIGNED_INT) {
             return Err(ReadError::Malformed("invalid normalized component".into()));

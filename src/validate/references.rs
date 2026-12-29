@@ -177,7 +177,7 @@ impl Parsed<'_> {
                 }
             }
         }
-        let mut checks = crate::read::animation::AnimationChecks::new(self.limits().validation_elements);
+        let mut checks = crate::read::AnimationChecks::new(self.limits().validation_elements);
         for i in 0..array(d,"animations")?.len() { self.checked_channels(i, &mut checks)?; }
         resources(d)
     }

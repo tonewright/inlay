@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use crate::{Accessor, Parsed, Result, invalid};
 use crate::model::document::{array, byte_field, index, number};
+use crate::model::Clip;
 
 mod checked;
 mod references;
@@ -184,6 +185,7 @@ impl<'a> Parsed<'a> {
         let doc = self.document();
         let palettes = hierarchy(self, &accessors)?;
         self.validate_meshes(doc, &palettes, &accessors)?;
+        animation_links(doc, accessors.len())?;
         Ok(crate::CheckedGeometry {document:doc,accessors})
     }
 
@@ -254,16 +256,24 @@ impl<'a> Parsed<'a> {
             if let Some(w) = m.get("weights") { check_defaults(w, count, &path)?; }
             self.target_names(i)?;
         }
-        for animation in array(doc, "animations")? {
-            let samplers = array(animation, "samplers")?;
-            for s in samplers {
-                for k in ["input", "output"] { index(&s[k], accessors.len(), "/animations/samplers")?; }
-            }
-            for c in array(animation, "channels")? {
-                index(&c["sampler"], samplers.len(), "/animations/channels/sampler")?;
-                if let Some(n) = c["target"].get("node") { index(n, array(doc, "nodes")?.len(), "/animations/channels/target/node")?; }
-            }
-        }
         Ok(())
     }
+}
+
+fn animation_links(doc: &Value, accessors: usize) -> Result<()> {
+    for (id, value) in array(doc, "animations")?.iter().enumerate() {
+        let clip = Clip::new(id, value);
+        let samplers = clip.samplers()?;
+        for (i, sampler) in samplers.iter().enumerate() {
+            clip.streams(i, sampler, accessors)?;
+        }
+        for (i, channel) in clip.channels()?.iter().enumerate() {
+            clip.sampler(i, channel, samplers.len())?;
+            let target = &channel["target"];
+            if target.get("node").is_some() {
+                clip.node(i, target, array(doc, "nodes")?.len())?;
+            }
+        }
+    }
+    Ok(())
 }
