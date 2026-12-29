@@ -126,6 +126,12 @@ microseconds per operation. Parsing and validation return the BIN length after c
 documents once. The last column divides historical time by current time. Use several runs on the same
 hardware and report variability. The harness swaps the reusable allocations on even runs.
 
+Use `compare edit` and `compare pieces` to measure `check_position_changes` with
+contiguous and segmented source data. Both compare a prebuilt edit with the source.
+The 32-byte fixture has 12 bytes of XYZ and 20 unrelated bytes per vertex. The reader
+compares those unrelated bytes in place. Compare results on the same CPU model
+and record the runner's processor when comparing CI jobs.
+
 With `--report`, choose one baseline. The report shows the median of each side and the
 median of the paired percentage changes. It computes the changes and slower-run counts
 before rounding timings for display. The median change can differ from the percentage

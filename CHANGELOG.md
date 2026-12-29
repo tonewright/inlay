@@ -8,6 +8,7 @@
 - Check numbered skin pairs with `influence_set_count`. Missing partners, gaps and malformed suffixes return errors.
 - Stream complete indexed or implicit faces with `triangles::Primitive::visit_triangles`. The caller supplies the vertex offset.
 - Borrow aligned position blocks during visits. Reduce preflight and validation allocations and skip a redundant zero fill when expanding sparse accessors.
+- Speed up `check_position_changes` for interleaved vertices with strides from 16 to 44 bytes. Every byte outside XYZ is still compared.
 - Compare version timings and heap usage with `tools/history.py --report`. The report includes both fresh and reused assembly.
 
 ## 0.11.0

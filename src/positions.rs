@@ -26,6 +26,32 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
     })
 }
 
+// A dynamic slice comparison can call memcmp once per vertex. Specialize
+// short four-byte-aligned gaps up to two 16-byte loads.
+fn same_gaps(left: &[u8], right: &[u8], stride: usize) -> bool {
+    fn fixed<const STEP: usize>(a: &[u8], b: &[u8]) -> bool {
+        let n = STEP - F32_VEC3_BYTES;
+        a.as_chunks::<STEP>().0.iter().zip(b.as_chunks::<STEP>().0).all(|(x, y)| x[..n] == y[..n])
+    }
+    // Skip the first XYZ. Each full step now starts with the gap before the next XYZ.
+    let a = &left[F32_VEC3_BYTES..];
+    let b = &right[F32_VEC3_BYTES..];
+    match stride {
+        16 => fixed::<16>(a, b),
+        20 => fixed::<20>(a, b),
+        24 => fixed::<24>(a, b),
+        28 => fixed::<28>(a, b),
+        32 => fixed::<32>(a, b),
+        36 => fixed::<36>(a, b),
+        40 => fixed::<40>(a, b),
+        44 => fixed::<44>(a, b),
+        _ => {
+            let n = stride - F32_VEC3_BYTES;
+            a.chunks_exact(stride).zip(b.chunks_exact(stride)).all(|(x, y)| x[..n] == y[..n])
+        }
+    }
+}
+
 fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
     let (Some(a),Some(b)) = (left.as_object(),right.as_object()) else {return false};
     if a.len()!=b.len() || a.iter().any(|(k,v)| k!="accessors" && b.get(k)!=Some(v)) {return false;}
@@ -122,10 +148,8 @@ impl<'a> Parsed<'a> {
         let mut b = Cursor::new(edit.bin().runs());
         if let [s] = spans.as_slice()
             && let (Some(x),Some(y)) = (self.bin().at(s.bytes.clone()),edit.bin().at(s.bytes.clone())) {
-            let gaps = s.stride - F32_VEC3_BYTES;
             if !a.equal(&mut b, 0..s.bytes.start)
-                || (gaps != 0 && x[F32_VEC3_BYTES..].chunks_exact(s.stride).zip(y[F32_VEC3_BYTES..].chunks_exact(s.stride))
-                    .any(|(x,y)| x[..gaps]!=y[..gaps]))
+                || (s.stride != F32_VEC3_BYTES && !same_gaps(x,y,s.stride))
                 || !a.equal(&mut b,s.bytes.end..self.bin().len()) {return Err(changed());}
             return Ok(());
         }

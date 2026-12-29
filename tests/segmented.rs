@@ -105,8 +105,32 @@ fn local_reference_failure_keeps_both_destinations_unchanged() -> Result {
 }
 
 #[test]
+fn compare_every_byte_around_offset_positions() -> Result {
+    // All supported strides in four-byte units, including the 252-byte maximum.
+    for words in 3..=63 {
+        let stride = words * 4;
+        let offset = (words - 3) / 2 * 4;
+        let bytes = vec![0u8; 3 * stride];
+        let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bytes.len()}],
+            "bufferViews":[{"buffer":0,"byteLength":bytes.len(),"byteStride":stride}],
+            "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3,"byteOffset":offset}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]});
+        let source = Parsed::built(Cow::Borrowed(&doc),vec![Piece::Bytes(Cow::Borrowed(&bytes))]);
+        let mut edited = bytes.clone();
+        for at in 0..bytes.len() {
+            edited[at] = 1;
+            let file = Parsed::built(Cow::Borrowed(&doc),vec![Piece::Bytes(Cow::Borrowed(&edited))]);
+            let xyz = (offset..offset + size_of::<[f32;3]>()).contains(&(at % stride));
+            assert_eq!(source.check_position_changes(&file,0).is_ok(),xyz,"stride {stride}, byte {at}");
+            edited[at] = 0;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn stream_and_compare_with_different_segment_boundaries() -> Result {
-    for stride in [3,4,7,63] {
+    for stride in [3,4,7,8,63] {
         let f=segmented(&[0,1,2],3000,stride);
         let n=f.size()?;
         let original=f.parsed().to_bytes()?;
