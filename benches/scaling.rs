@@ -95,7 +95,79 @@ fn skin(parts:usize, count:usize) {
     println!("skin,{parts},{count},{pre:.2},{:.2},{:.2},{:.2}",time(separate),time(batch),time(direct));
 }
 
+fn selection() {
+    let file = fixtures::skin(60_000);
+    let p = Parsed::validated(&file).unwrap();
+    let primitive = &p.triangles(0).unwrap()[0];
+    let j = primitive.attribute("JOINTS_0").unwrap().unwrap();
+    let w = primitive.attribute("WEIGHTS_0").unwrap().unwrap();
+    let morph = fixtures::sample(60_000,3);
+    let source = Parsed::of(&morph).unwrap();
+    let a = source.accessor(2).unwrap();
+    let all = a.values().unwrap();
+    let columns = p.influence_set(0,0,0,2).unwrap();
+    println!("selection,rows,full_skin_us,gather_skin_us,gather_sparse_us");
+    for selected in [(0..60_000).collect::<Vec<u32>>(), (0..60_000).step_by(4).collect(),
+        (0..60_000).step_by(8).flat_map(|i| [i,i]).collect(), (0..60_000).step_by(4).rev().collect()] {
+        let n = selected.len();
+        let mut ids = vec![[0;4];n];
+        let mut weights = vec![[0.;4];n];
+        let mut moved = vec![[0.;3];n];
+        let full = time(|| {
+            let mut x = vec![[0;4];j.count()];
+            let mut y = vec![[0.;4];w.count()];
+            j.influence_rows(&w,0..j.count(),&mut x,&mut y).unwrap();
+            for (i,&id) in selected.iter().enumerate() {
+                ids[i]=x[id as usize];
+                weights[i]=y[id as usize];
+            }
+            black_box((&ids,&weights));
+        });
+        let gather = time(|| {
+            j.gather_influences(&w,black_box(&selected),&mut ids,&mut weights).unwrap();
+            black_box((&ids,&weights));
+        });
+        let sparse = time(|| {
+            a.gather_floats(black_box(&selected),&mut moved).unwrap();
+            black_box(&moved);
+        });
+        for (i,&id) in selected.iter().enumerate() {
+            let k=id as usize;
+            assert_eq!(ids[i],columns.joints[k].map(u32::from));
+            assert_eq!(weights[i],columns.weights[k]);
+            assert_eq!(moved[i],all[k*3..][..3]);
+        }
+        let order = if !selected.is_sorted() {"reverse"} else if selected[0]==selected[1] {"repeated"} else {"sorted"};
+        println!("{order},{n},{full:.2},{gather:.2},{sparse:.2}");
+    }
+}
+
+fn animation() {
+    for mode in ["LINEAR","CUBICSPLINE"] {
+        let source = fixtures::animated(mode);
+        for shared in [true,false] {
+            let left = [(1,"B"),(0,"A")];
+            let right = [(0,"A")];
+            let edits = [inlay::MorphRemap {mesh:0,keep:&left},
+                inlay::MorphRemap {mesh:1,keep:if shared {&left} else {&right}}];
+            let run = || {
+                let mut p = Parsed::of(&source).unwrap();
+                p.remap_animated_morph_targets(&edits).unwrap();
+                p
+            };
+            let output = run();
+            output.validate().unwrap();
+            output.validate_references().unwrap();
+            let channels = &output.document()["animations"][0]["channels"];
+            assert_eq!(channels[0]["sampler"]==channels[1]["sampler"],shared);
+            println!("remap,{mode},shared={shared},{:.2} us",time(run));
+        }
+    }
+}
+
 fn main() {
+    selection();
+    animation();
     println!("prims,bin_runs,read_us,validate_us,preflight_us,write_us,one_mesh_preflight_us");
     for n in [1, 10, 50, 100, 200, 400] {
         let mut expected = vec![];

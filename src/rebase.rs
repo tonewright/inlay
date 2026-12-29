@@ -50,10 +50,6 @@ fn apply(plan: Plan<'_>) {
     for (field, id) in plan { *field = json!(id); }
 }
 
-fn pointer_token(s: &str) -> String {
-    s.replace('~', "~0").replace('/', "~1")
-}
-
 pub(crate) fn shifts<'a>(mesh: &'a mut Value, base: usize, local: Option<usize>) -> Result<Plan<'a>, ReadError> {
     let checked = local.is_some();
     let mut changes = Vec::new();
@@ -69,8 +65,8 @@ pub(crate) fn shifts<'a>(mesh: &'a mut Value, base: usize, local: Option<usize>)
         }
         let mut record = |v: &'a mut Value, target: Option<usize>, name: Option<&str>| {
             let path = || match (target, name) {
-                (Some(t), Some(k)) => format!("/primitives/{i}/targets/{t}/{}", pointer_token(k)),
-                (None, Some(k)) => format!("/primitives/{i}/attributes/{}", pointer_token(k)),
+                (Some(t), Some(k)) => format!("/primitives/{i}/targets/{t}/{}", crate::document::pointer_token(k)),
+                (None, Some(k)) => format!("/primitives/{i}/attributes/{}", crate::document::pointer_token(k)),
                 _ => format!("/primitives/{i}/indices"),
             };
             let id = v.as_u64().ok_or_else(|| invalid(path(), "expected an unsigned accessor ID"))?;

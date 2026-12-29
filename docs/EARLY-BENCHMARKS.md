@@ -1,6 +1,83 @@
-# GLB benchmarks for 0.3 and 0.4
+# GLB benchmarks for 0.3 through 0.7
 
-**Measurement record · 2026-12-26.** Earlier synthetic fixtures and baselines. See [current results](BENCHMARKS.md) for recent versions.
+**Measurement record · 2026-12-29.** Earlier synthetic fixtures and baselines. See [current results](BENCHMARKS.md) for recent versions.
+
+## Version 0.7
+
+On the 60,000-vertex skin fixture the direct writer lowered measured peak live
+heap from 3,851,957 to 1,932,061 bytes. Visiting the skin stream used 62 bytes of peak heap versus
+1,440,062 for collection. These numbers exclude input data and application-owned results.
+Compact IDs saved 9,232 bytes for a single new 4,616-row target in a 60,000-vertex mesh.
+
+### Assembly from an owned BIN
+
+Inlay 0.7 `glb::wrap_bin` takes a vector containing the encoded BIN. A producer can reserve the
+final file length before filling the vector. Inlay moves the BIN inside that allocation. gltf-rs 1.4.1
+receives the same owned vector and creates a separate output with `Glb::to_vec`. Both yield identical
+contiguous files. Inlay 0.6 at `9ddb6fd` used `Frame::to_vec` for this comparison.
+
+Each cell shows median microseconds for the new path / Inlay 0.6 / gltf-rs. The Windows probe used
+Rust 1.95.0 on an i9-13900KF, with default Inlay features disabled. It rotated the order of the three
+implementations over 21 batches and took the median of three runs under varying machine load.
+The first row excludes preparing and dropping buffers. The second includes allocating, filling and
+dropping the BIN and output. See [measurements](PERFORMANCE.md) for the in-tree end-to-end benchmark.
+
+| Workload | 1.58 MB packed | 2.78 MB strided | 28.99 MB strided |
+| --- | ---: | ---: | ---: |
+| Assemble owned BIN | 322 / 579 / 583 | 556 / 1,019 / 1,012 | 6,071 / 10,265 / 10,384 |
+| Stage BIN and assemble | 793 / 1,157 / 1,148 | 1,663 / 2,205 / 2,208 | 17,131 / 22,661 / 22,497 |
+
+The ownership distinction matters. On the 2.78 MB fixture the same probe measured 785 / 779 µs
+for a fresh vector from borrowed chunks and 166 / 166 µs for a separate reused output, Inlay / gltf-rs.
+These cases use different memory and cache states. Prefer a separate reusable destination when available.
+The 11.7 kB reused case still favored gltf-rs by 10 ns.
+
+## Version 0.6
+
+The paired Windows harness on an i9-13900KF with Rust 1.95 compared Inlay and gltf-rs 1.4.1.
+For a separate 1,920,724-byte skinned input the same release harness measured the following.
+Peak heap includes all live allocations inside the operation. Inputs and the caller's edit rows are excluded.
+
+| Operation | Median µs | Peak bytes |
+| --- | ---: | ---: |
+| Decode JSON prefix into Value | 8.80 | 11,233 |
+| Inspect triangle descriptors on an open model | 0.43 | 376 |
+| Read one influence set | 507.19 | 1,440,062 |
+| Parse and apply identical rows | 226.90 | 11,361 |
+| Parse and change the first joint | 731.76 | 1,931,337 |
+| Parse and append a joint with an explicit bind | 11.42 | 13,483 |
+
+Both 0.5 and 0.6 used 99,587 peak bytes for the 128-primitive geometry index plus positions and
+96,368 for the large strided stream. A no-op weight edit compares existing storage and retains the
+borrowed BIN. A changed edit copies borrowed bytes once. These numbers include neither I/O nor
+mesh name resolution. Expect run-to-run variance on a shared machine, especially for fresh allocations.
+
+A separate release executable linked both 0.5 (`9e852fa`) and 0.6. For each of three runs it alternated
+versions over 31 batches of at least 6 ms per operation on identical 60,000-vertex fixtures.
+Median within-run changes in time ranged from −1.8% to +3.3% over 23 comparisons. Packed and strided
+streaming changed by −1.1% and less than 0.1% respectively. The largest increases were skin reads
+(+3.3%) and assembly into reused storage on the packed fixture (+3.2%). These results describe the
+shared machine under load and do not establish that either release is faster on every workload.
+
+## Version 0.5
+
+The Windows run on an Intel Core i9-13900KF used the same compiler, alternating batches and fixtures
+as 0.4. Machine load differed across runs. Compare libraries within each cell, in microseconds per
+operation, Inlay / gltf-rs.
+
+| Operation | 300 packed | 60,000 packed | 60,000 strided |
+| --- | ---: | ---: | ---: |
+| Parse and rename | 9.78 / 24.67 | 6.64 / 16.13 | 6.47 / 15.65 |
+| Open and read positions | 11.67 / 18.47 | 125.97 / 463.15 | 173.29 / 471.18 |
+| Read indexed positions | 0.56 / 2.38 | 111.98 / 452.91 | 160.64 / 459.71 |
+| Read triangle indices | 0.51 / 1.09 | 43.71 / 189.59 | 48.87 / 197.48 |
+| Expand sparse morph | 0.30 / 1.92 | 57.51 / 359.45 | 65.19 / 367.43 |
+| Assemble fresh | 0.34 / 0.34 | 284.19 / 283.06 | 528.71 / 540.12 |
+| Assemble reused | 0.17 / 0.17 | 76.46 / 74.91 | 146.47 / 146.06 |
+
+The 128-primitive fixture took 75.83 / 141.96 µs to parse and rename and 111.79 / 137.24 µs to open and
+collect positions. The large strided fixture kept the same peak heap for streaming all positions
+(96,368 bytes) and one 720,000-byte allocation for reading them. The borrowed frame allocated nothing.
 
 ## Version 0.4
 

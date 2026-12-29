@@ -38,7 +38,7 @@ impl Parsed<'_> {
     /// The inclusive limit applies independently to each accessor, including implicit rows.
     pub fn check_accessor_counts(&self, maximum:usize) -> Result<()> {
         for (i,a) in array(self.document(),"accessors")?.iter().enumerate() {
-            if a["count"].as_u64().is_none_or(|n| n==0 || n>maximum as u64 || n>u32::MAX as u64) {
+            if crate::document::accessor_count(a,i)? > maximum {
                 return Err(invalid(format!("/accessors/{i}/count"),"invalid accessor count"));
             }
         }
@@ -57,7 +57,7 @@ impl CheckedGeometry<'_> {
         array(self.document,"skins")?.iter().map(|s| {
             let joints=array(s,"joints")?.len();
             let matrices=s.get("inverseBindMatrices").map(|v| {
-                Ok::<_,ReadError>(self.accessor(index(v,self.accessors.len(),"inverseBindMatrices")?)?.count())
+                Ok::<_,ReadError>(self.accessor(index(v,self.accessors.len(),"/inverseBindMatrices")?)?.count())
             }).transpose()?;
             Ok(SkinInfo {joints,matrices})
         }).collect()
@@ -68,7 +68,7 @@ impl CheckedGeometry<'_> {
         let list=array(&self.document["meshes"][mesh],"primitives")?;
         if list.is_empty() {return Err(invalid("/meshes","missing mesh or primitives"));}
         list.iter().map(|p|{
-            let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"POSITION")?;
+            let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"/attributes/POSITION")?;
             Ok(CheckedPrimitive {source:p,table:&self.accessors,vertices:self.accessors[pos].count(),
                 mode:crate::scene::primitive_mode(p)?,targets:array(p,"targets")?.len()})
         }).collect()
@@ -84,6 +84,11 @@ impl CheckedPrimitive<'_> {
 
     /// Number of morph targets.
     pub fn targets(&self) -> usize { self.targets }
+
+    /// Number of validated JOINTS_n and WEIGHTS_n pairs, starting at set zero.
+    pub fn influence_set_count(&self) -> usize {
+        crate::document::joint_attributes(&self.source["attributes"]).count()
+    }
 
     /// Look up a vertex attribute, including custom semantics.
     pub fn attribute(&self, name:&str) -> Option<&Accessor<'_>> {

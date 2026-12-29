@@ -2,6 +2,24 @@
 
 **Release history · 2026-12-29.** Changes to the Git version of Inlay.
 
+## 0.12.0
+
+Existing 0.11 calls keep their signatures. See [indexed reads](docs/STREAMS.md)
+for examples and [benchmarks](docs/BENCHMARKS.md#version-012) for performance by CPU.
+
+- Read selected integer rows or paired joint and weight streams into caller buffers with `gather_integers` and `gather_influences`.
+- Check numbered skin pairs with `influence_set_count`. Missing partners, gaps and malformed suffixes return errors.
+- Stream complete indexed or implicit faces with `triangles::Primitive::visit_triangles`. The caller supplies the vertex offset.
+- Borrow aligned position blocks during visits. Reduce preflight and validation allocations and skip a redundant zero fill when expanding sparse accessors.
+- Check packed byte and short indices while widening them. Read aligned 32-bit index blocks directly.
+- Speed up `check_position_changes` for interleaved vertices with strides from 16 to 44 bytes. Every byte outside XYZ is still compared.
+- Allow the compiler to inline GLB parsing in downstream release builds.
+- Skip bounds work for unchanged packed position streams in multi-primitive meshes. Bitwise changes and nonfinite values are still checked.
+- Reject inconsistent triangle counts while preserving explicitly empty legacy index streams.
+- Report escaped custom attribute paths and identify the affected skin or texture field in edit and reference errors.
+- Compare parsing and edits in separate release builds with `tools/edits.py`, including meshes split across 4,000 BIN runs.
+- Compare version timings and heap usage with `tools/history.py --report`. The report includes both fresh and reused assembly.
+
 ## 0.11.0
 
 - Reject an empty `buffers` array consistently across the full-document and geometry readers.

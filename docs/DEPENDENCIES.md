@@ -1,6 +1,6 @@
 # Dependency policy
 
-**Inlay 0.11 · 2026-12-28.** Inlay uses three required crates, one default-enabled optional crate and the Rust standard library. The committed lockfile fixes versions used by CI.
+**Inlay 0.12 · 2026-12-29.** Inlay uses three required crates, one default-enabled optional crate and the Rust standard library. The committed lockfile fixes versions used by CI.
 
 | Crate | Purpose |
 | --- | --- |

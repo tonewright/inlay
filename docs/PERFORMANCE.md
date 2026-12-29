@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Inlay 0.11 · 2026-12-28.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
+**Inlay 0.12 · 2026-12-29.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
 
 ## Memory costs by operation
 
@@ -13,7 +13,8 @@
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
-| `Accessor::gather_floats` | Dense input uses caller storage only. Ordered sparse input uses binary searches for small selections. For at least one request per source row on average, it decodes once if the temporary fits the budget. Legacy unordered input always needs the dense temporary for a nonempty gather. |
+| `gather_floats`, `gather_integers`, `gather_influences` | Dense input and consecutive ranges use caller storage. Ordered sparse rows use a merge or binary searches. Large random selections can expand one stream at a time within the decode budget. Legacy unordered overlays require dense scratch for nonconsecutive requests. |
+| `triangles::Primitive::visit_triangles` | Fixed stack buffer for explicit indices. Implicit triangles use a counter. The callback owns any collected output. |
 | `check_skin_edit` | One shared storage index across primitives. No joint or weight arrays. |
 | `mesh_influences_to_bytes` | Keeps borrowed input and patches one output allocation. Promotion stages the new joint streams and clones the document. |
 | `remap_animated_morph_targets` | Clones affected animation metadata. Stages one new float stream per source output and distinct slot selection. The combined new streams must fit the decode budget. |
@@ -48,13 +49,47 @@ Run `cargo bench --locked --no-default-features --bench scaling`. The fixture sp
 one BIN piece and one piece per primitive yield identical GLBs. The last column times
 editing one primitive when each primitive belongs to a separate mesh.
 
+The selection table compares full decoding followed by indexing with direct gathers
+into preallocated columns. The animation fixture shares one sampler across two meshes
+with 32 targets and 1,000 keys. It measures parsing and remapping together, including
+both cubic tangents when present. The two meshes request either identical or different slots.
+
 The morph test alternates seven individual and batch runs on the same prepared inputs
 after verifying exact GLB equality. Times exclude initial parsing and final serialization.
 The skin table compares individual replacements, a mutable batch and direct output. It includes
 parsing and writing for each edit path. The preflight column starts from a parsed model.
-Run `python tools/history.py --baseline 0.10 --runs 3` for paired version measurements.
+Run `python tools/history.py --baseline 0.11 --runs 6 --report target/paired.md` for paired version measurements.
 The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
 separately to measure peak heap.
+
+### Isolate parsing and edit costs
+
+Run `python tools/edits.py --runs 6` from a checkout with full history. The default
+pair is 0.11.0 and committed `HEAD`. Use `--baseline` and `--candidate` to choose two
+trusted, compatible Git revisions. The harness and fixtures come from your working tree.
+The libraries and lockfiles come from those commits. Uncommitted library edits are excluded.
+
+The probe builds two release executables without default features. It compares all input
+and output bytes before timing, alternates process order and pins both to one logical CPU
+on Linux. Each result uses the median of seven batches of at least eight milliseconds.
+The report shows the median and range of paired changes. Shared runners can vary even
+when comparing identical code. CI saves the report as `edits.md` in `geometry-metrics`.
+
+- **JSON** decodes the JSON chunk directly with serde_json. **Parse** opens the same
+  bytes with `Parsed::of`. Both include dropping the decoded tree.
+- **Range** decodes into a reused slice. **Parsed indices** and **reader indices**
+  collect checked indices from open models. **Visit indices** consumes checked blocks
+  without collecting them. The 300- and 60,000-vertex fixtures use 16-bit indices.
+  The 90,000-vertex fixture uses 32-bit indices.
+- **Compare** checks an existing position edit. The 28-, 32-, 36-, 40- and 44-byte
+  fixtures cover gaps of 16 to 32 bytes between XYZ rows.
+- **Parse + edit** opens a GLB on every iteration. First and last edits change one
+  vertex while preserving extrema. The stride fixtures change every Y coordinate.
+- **Borrow + edit all** starts with a finished `Glb` and cached JSON. Moving every Z
+  coordinate changes the bounds of every primitive. Compare one BIN run with one run
+  per primitive at 400 and 4,000 primitives. Both layouts must produce identical bytes.
+- Run `cargo bench --locked --no-default-features --bench allocations` separately.
+  The output and streaming rows include updated metadata. The stream writes to a sink.
 
 ## Compare with gltf-rs
 
@@ -114,8 +149,22 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9 and 0.10.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9, 0.10 and 0.11.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same
-hardware and report variability. CI archives a single run per baseline as a diagnostic only.
+hardware and report variability. The harness swaps the reusable allocations on even runs.
+
+Use `compare edit` and `compare pieces` to measure `check_position_changes` with
+contiguous and segmented source data. Both compare a prebuilt edit with the source.
+The 32-byte fixture has 12 bytes of XYZ and 20 unrelated bytes per vertex. The reader
+compares those unrelated bytes in place. For a single position accessor, it also
+compares the other accessors directly without allocating a set of indices.
+Record the CPU model for each CI job and compare results on the same model.
+
+With `--report`, choose one baseline. The report shows the median of each side and the
+median of the paired percentage changes. It computes the changes and slower-run counts
+before rounding timings for display. The median change can differ from the percentage
+change between medians. A separate instrumented build measures allocation counts
+and peak live bytes. A dash means the harness only measured latency. CI posts four
+paired runs against 0.11 and archives one diagnostic run per historical version.

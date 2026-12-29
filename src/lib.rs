@@ -104,6 +104,7 @@ pub use chunk::Chunk;
 pub use editable::Editable;
 pub use finish::Glb;
 pub use format::{Component, Dimensions, MorphIndices};
+pub use document::influence_set_count;
 pub use geometry::InfluenceSet;
 #[doc(inline)]
 pub use glb::json_chunk;
@@ -131,7 +132,8 @@ pub enum ReadError {
     Unsupported(String),
     /// A structural or semantic error located by a JSON pointer.
     Invalid {
-        /// Path relative to the supplied JSON root, such as a document or a standalone mesh.
+        /// JSON pointer relative to the document or the object being checked.
+        /// Some checks identify a containing table or a field shared by several entries.
         path: String,
         /// Failed requirement.
         reason: String,
@@ -155,6 +157,7 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ReadError::Invalid { path, reason } if path.is_empty() => f.write_str(reason),
             ReadError::Invalid { path, reason } => write!(f, "{path}: {reason}"),
             ReadError::Limit { requested, limit } => write!(f, "requested {requested} bytes, limit is {limit}"),
             ReadError::ValidationLimit { limit } => write!(f, "validation exceeds {limit} elements"),

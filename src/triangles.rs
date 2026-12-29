@@ -107,6 +107,11 @@ impl<'a> Primitive<'a> {
         }
     }
 
+    /// Count consecutive skin pairs. See [crate::influence_set_count] for naming rules.
+    pub fn influence_set_count(&self) -> Result<usize, ReadError> {
+        crate::document::influence_sets_at(self.attributes, || "/attributes".into())
+    }
+
     /// Read up to `most` numbered sets, starting at zero. Stop at the first missing set.
     /// For example, `sets("TEXCOORD_", 2)` reads up to two texture coordinate sets.
     pub fn sets(&self, prefix: &str, most: usize) -> Result<Vec<Accessor<'a>>, ReadError> {
@@ -135,11 +140,59 @@ impl<'a> Primitive<'a> {
         Ok(map.iter().map(|(name, id)| (name.as_str(), id.as_u64().unwrap() as usize)))
     }
 
+    fn check_counts(&self) -> Result<(),ReadError> {
+        // Public counts can change after resolution. Only a legacy empty index
+        // stream may suppress all corners on a nonempty primitive.
+        let corners = match (self.source.get("indices"),&self.indices) {
+            (None,None) => self.position.count(),
+            (Some(_),Some(a)) => a.count(),
+            (Some(id),None) if self.document["accessors"][number(id,"indices")?]["count"] == 0 => 0,
+            _ => return Err(malformed("inconsistent triangle indices")),
+        };
+        if !corners.is_multiple_of(3) || self.corners != corners || self.count != self.position.count() {
+            return Err(malformed("inconsistent triangle counts"));
+        }
+        Ok(())
+    }
+
+    /// Visit complete triangles in winding order, adding `base` to each vertex.
+    /// Returns the triangle count. Unindexed primitives use vertex order.
+    /// Uses fixed scratch space. Invalid indices, overflow, the validation limit
+    /// or a callback error stop traversal. Discard partial results on error.
+    ///
+    /// ```
+    /// # fn collect(p:&inlay::triangles::Primitive<'_>) -> Result<(),inlay::ReadError> {
+    /// let mut faces = Vec::new();
+    /// p.visit_triangles(0, |face| { faces.push(face); Ok(()) })?;
+    /// # Ok(()) }
+    /// ```
+    pub fn visit_triangles(&self, base:u32, mut visit:impl FnMut([u32;3])->Result<(),ReadError>) -> Result<usize,ReadError> {
+        const TRIANGLES_PER_BLOCK:usize = 512;
+        self.limits.check_work(self.corners)?;
+        self.check_counts()?;
+        let overflow = || crate::invalid("/indices","rebased vertex exceeds u32");
+        if let Some(a) = &self.indices {
+            crate::geometry::read_index_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"/indices", |ids| {
+                for &[x,y,z] in ids.as_chunks::<3>().0 {
+                    if x.max(y).max(z) > u32::MAX-base { return Err(overflow()); }
+                    visit([base+x,base+y,base+z])?;
+                }
+                Ok(())
+            })?;
+        } else if self.corners > 0 {
+            let last = u32::try_from(self.corners-1).map_err(|_| overflow())?;
+            base.checked_add(last).ok_or_else(overflow)?;
+            for i in (0..last).step_by(3) { visit([base+i,base+i+1,base+i+2])?; }
+        }
+        Ok(self.corners/3)
+    }
+
     /// Each corner's vertex in winding order, including implicit unindexed triangles.
     pub fn corner_vertices(&self) -> Result<Vec<u32>, ReadError> {
+        self.check_counts()?;
         let mut out = Vec::new();
         if let Some(a) = &self.indices {
-            crate::geometry::indices(a, self.count, "indices", Some(&mut out))?;
+            crate::geometry::indices(a, self.count, "/indices", Some(&mut out))?;
         } else {
             crate::budget(self.corners, 4, self.position.decode_limit())?;
             out.extend(0..u32::try_from(self.corners).map_err(|_| malformed("too many vertices"))?);

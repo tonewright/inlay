@@ -11,7 +11,7 @@ use serde_json::Value;
 fn object(v:&Value) -> Result<()> {
     if !v.is_object() || v.get("name").is_some_and(|n|!n.is_string())
         || v.get("extensions").is_some_and(|x|!x.is_object()) {
-        return Err(invalid("/","expected object with optional name and extensions"));
+        return Err(invalid("","expected object with optional name and extensions"));
     }
     Ok(())
 }
@@ -26,16 +26,16 @@ fn numeric(v:&Value, fields:&[&str]) -> Result<()> {
 }
 
 fn link(doc:&Value,v:&Value,k:&str,table:&str) -> Result<()> {
-    if let Some(id)=v.get(k) {index(id,array(doc,table)?.len(),k)?;}
+    if let Some(id)=v.get(k) {index(id,array(doc,table)?.len(),format_args!("/{k}"))?;}
     Ok(())
 }
 
 fn texture(doc:&Value,v:&Value,key:&str) -> Result<()> {
     if let Some(t)=v.get(key) {
         object(t)?;
-        index(&t["index"],array(doc,"textures")?.len(),key)?;
+        index(&t["index"],array(doc,"textures")?.len(),format_args!("/{key}/index"))?;
         if t.get("texCoord").is_some_and(|x| x.as_u64().is_none_or(|n| n > u32::MAX as u64)) {
-            return Err(invalid("texCoord", "expected unsigned 32-bit index"));
+            return Err(invalid(format!("/{key}/texCoord"), "expected unsigned 32-bit index"));
         }
         numeric(t,&["scale","strength"])?;
     }
@@ -45,7 +45,7 @@ fn texture(doc:&Value,v:&Value,key:&str) -> Result<()> {
 fn factors(v:&Value,k:&str,n:usize) -> Result<()> {
     if let Some(a)=v.get(k) && a.as_array().is_none_or(|xs| xs.len()!=n ||
         xs.iter().any(|x|x.as_f64().is_none_or(|f|!(f as f32).is_finite()))) {
-        return Err(invalid(k,"invalid factor"));
+        return Err(invalid(format!("/{k}"),"invalid factor"));
     }
     Ok(())
 }
@@ -59,13 +59,13 @@ fn resources(doc:&Value) -> Result<()> {
         for (k,allowed) in [("minFilter",MIN_FILTERS),("magFilter",MAG_FILTERS),
             ("wrapS",WRAP_MODES),("wrapT",WRAP_MODES)] {
             if s.get(k).is_some_and(|v|v.as_u64().is_none_or(|n|!allowed.contains(&n))) {
-                return Err(invalid(k,"unknown sampler parameter"));
+                return Err(invalid(format!("/{k}"),"unknown sampler parameter"));
             }
         }
     }
     for t in array(doc,"textures")? {
         link(doc,t,"sampler","samplers")?;
-        index(&t["source"],array(doc,"images")?.len(),"source")?;
+        index(&t["source"],array(doc,"images")?.len(),"/source")?;
     }
     for image in array(doc,"images")? {
         let embedded=image.get("bufferView").is_some();
@@ -156,7 +156,7 @@ impl Parsed<'_> {
                 link(d,p,"indices","accessors")?;
                 link(d,p,"material","materials")?;
                 crate::scene::primitive_mode(p)?;
-                let pos=index(&p["attributes"]["POSITION"],accessors.len(),"POSITION")?;
+                let pos=index(&p["attributes"]["POSITION"],accessors.len(),"/attributes/POSITION")?;
                 if accessors[pos]["type"] != "VEC3" || accessors[pos]["componentType"] != FLOAT {
                     return Err(invalid("/accessors", "expected float32 VEC3 positions"));
                 }

@@ -170,25 +170,25 @@ impl Parsed<'_> {
                 Selection::Inspect => None,
             };
             let n = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
-            let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/attributes","missing attributes"))?;
-            let lanes = attrs.keys().filter(|k| k.starts_with("JOINTS_") || k.starts_with("WEIGHTS_")).count();
-            if lanes == 0 || !lanes.is_multiple_of(2) || sets.is_some_and(|s| s.len() != lanes/2) {
+            let attrs = &p["attributes"];
+            let pairs = crate::document::influence_sets_at(attrs, || format!("/meshes/{mesh}/primitives/{primitive}/attributes"))?;
+            if pairs == 0 || sets.is_some_and(|s| s.len() != pairs) {
                 return Err(invalid("/attributes","expected every JOINTS and WEIGHTS pair"));
             }
-            if primitive==first && sets.is_some() { plan.patches.reserve_exact((last-first).max(lanes/2)); }
-            if storage.is_none() && (last-first > 1 || lanes > 2) {
+            if primitive==first && sets.is_some() { plan.patches.reserve_exact((last-first).max(pairs)); }
+            if storage.is_none() && (last-first > 1 || pairs > 1) {
                 storage = Some(crate::lane::Exclusive::new(doc,self.bin().len())?);
             }
             let check = |span:&Span,width| match &storage {
                 Some(index) => index.check(span,width,"skin",doc),
                 None => span.exclusive(width,"skin",doc,self.bin().len()),
             };
-            for i in 0..lanes/2 {
+            for i in 0..pairs {
                 let mut at = |prefix| {
                     use std::fmt::Write;
                     key.clear();
                     write!(&mut key,"{prefix}_{i}").unwrap();
-                    attrs.get(&key).ok_or_else(|| invalid("/attributes","missing skin set"))
+                    attrs.get(key.as_str()).ok_or_else(|| invalid("/attributes","missing skin set"))
                 };
                 let (j,width) = lane(self, at("JOINTS")?, n, Attribute::Joints)?;
                 let (w,_) = lane(self, at("WEIGHTS")?, n, Attribute::Weights)?;
@@ -201,10 +201,10 @@ impl Parsed<'_> {
                 let max = rows.joints.as_flattened().iter().copied().max().unwrap();
                 let promoted = width == JOINTS_U8_BYTES && max > u16::from(u8::MAX);
                 if max as usize >= palette || promoted && !matches!(selection,Selection::Mesh(_,JointPolicy::Widen)) {
-                    return Err(invalid(format!("JOINTS_{i}"),"joint exceeds palette or storage width"));
+                    return Err(invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/JOINTS_{i}"),"joint exceeds palette or storage width"));
                 }
                 if !rows.weights.as_flattened().iter().fold(true, |valid,v| valid & (0.0..=1.0).contains(v)) {
-                    return Err(invalid(format!("WEIGHTS_{i}"),"expected weights in [0,1]"));
+                    return Err(invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/WEIGHTS_{i}"),"expected weights in [0,1]"));
                 }
                 if promoted {
                     budget(n,JOINTS_U16_BYTES,self.limits().decoded_bytes.saturating_sub(plan.promoted.byte_length()))?;

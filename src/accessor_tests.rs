@@ -14,6 +14,12 @@ fn integers_with_no_view_are_zeros_their_sparse_elements_laid_over() {
     let mut joints = [[9u32; 4]; 2];
     Accessor::of(&document, &bin, 0).unwrap().integers(0..2, &mut joints).unwrap();
     assert_eq!(joints, [[0; 4], [1, 2, 3, 4]]);
+    let a = Accessor::of(&document,&bin,0).unwrap();
+    for ids in [[0,1,1],[1,0,1]] {
+        let mut out = [[99;5];3];
+        a.gather_integers(&ids,&mut out).unwrap();
+        assert_eq!(out,ids.map(|i| if i==0 { [0;5] } else { [1,2,3,4,0] }));
+    }
     let mut corners = [9u32; 2];
     Accessor::of(&document, &bin, 1).unwrap().index_range(0..2, &mut corners).unwrap();
     assert_eq!(corners, [0, 7]);

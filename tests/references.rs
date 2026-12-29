@@ -83,7 +83,10 @@ fn core_tables_include_unselected_resources() {
         ("/asset/version",json!(false))] {
         let slot = p.document_mut().pointer_mut(field).unwrap();
         let old = std::mem::replace(slot,bad);
-        assert!(p.validate_references().is_err(),"{field}");
+        let error=p.validate_references().unwrap_err();
+        if field=="/materials/0/normalTexture/index" {
+            assert!(matches!(error,inlay::ReadError::Invalid{path,..} if path=="/normalTexture/index"));
+        }
         *p.document_mut().pointer_mut(field).unwrap() = old;
     }
     p.document_mut()["extensionsRequired"] = json!(["unknown"]);

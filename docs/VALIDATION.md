@@ -1,6 +1,6 @@
 # Validating and editing a GLB
 
-**Inlay 0.11 · 2026-12-28.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
+**Inlay 0.12 · 2026-12-29.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
 
 ## Choose a reader
 
@@ -164,6 +164,7 @@ through the channel API before transforming sampler output.
 4. Use `visit_positions`, `visit_indices` or `visit_influences` to consume blocks in order. Discard
    partial results after any error. Each call checks its logical count against `validation_elements`.
    Use `check_triangles` when only the triangle count is needed. It requires explicit indices.
+   For implicit triangles, `Primitive::visit_triangles` also applies the limit to the corner count.
 5. Call `edit_rows` with the original document and BIN. Propagate each error. Transform VEC3, VEC4
    and MAT4 float32 storage once per accessor. The same geometry semantic can be shared. Conflicting
    roles, ambiguous aliases and extended geometry are refused. Dense bases and sparse overrides both

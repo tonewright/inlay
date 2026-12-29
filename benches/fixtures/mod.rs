@@ -74,3 +74,29 @@ pub fn finished(count: usize) -> inlay::Glb<'static> {
     }
     b.finish_glb(json!({"asset":{"version":"2.0"},"meshes":meshes})).unwrap()
 }
+
+#[allow(dead_code)]
+pub fn animated(mode:&str) -> Vec<u8> {
+    const KEYS: usize = 1_000;
+    const TARGETS: usize = 32;
+    let mut b = Bin::default();
+    let pos = b.floats(Dimensions::Vec3,3,|_| {}).unwrap();
+    b.bound(pos,&[0.;3],&[0.;3]).unwrap();
+    let delta = b.morph(3,&[(1,[1.;3])]).unwrap();
+    let clock = b.floats(Dimensions::Scalar,KEYS,|rows| {
+        for (i,v) in rows.iter_mut().enumerate() { *v=i as f32; }
+    }).unwrap();
+    b.bound(clock,&[0.],&[(KEYS-1) as f32]).unwrap();
+    let rows = KEYS*TARGETS*if mode=="CUBICSPLINE" {3} else {1};
+    let values = b.floats(Dimensions::Scalar,rows,|data| {
+        for (i,v) in data.iter_mut().enumerate() { *v=(i%TARGETS) as f32; }
+    }).unwrap();
+    let names = (0..TARGETS).map(|i| format!("Target{i}")).collect::<Vec<_>>();
+    let mesh = json!({"extras":{"targetNames":names},"primitives":[{"attributes":{"POSITION":pos},
+        "targets":vec![json!({"POSITION":delta});TARGETS]}]});
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
+        "accessors":b.accessors(),"bufferViews":b.views(),"nodes":[{"mesh":0},{"mesh":1}],
+        "meshes":[mesh,mesh],"animations":[{"samplers":[{"input":clock,"output":values,"interpolation":mode}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}},{"sampler":0,"target":{"node":1,"path":"weights"}}]}]});
+    Parsed::built(Cow::Owned(doc),b.into_pieces()).to_bytes().unwrap()
+}

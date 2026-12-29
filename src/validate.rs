@@ -44,7 +44,7 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         for j in joints {
             if !seen.insert(index(j, nodes.len(), &path)?) { return Err(invalid(path, "duplicate joint")); }
         }
-        if let Some(root) = s.get("skeleton") { index(root, nodes.len(), &format!("/skins/{i}/skeleton"))?; }
+        if let Some(root) = s.get("skeleton") { index(root, nodes.len(), format_args!("/skins/{i}/skeleton"))?; }
         if let Some(id) = s.get("inverseBindMatrices") {
             let a = field(id, accessors, &format!("/skins/{i}/inverseBindMatrices"))?;
             crate::geometry::check_bind(a, joints.len(), i)?;
@@ -54,9 +54,9 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         let path = format!("/nodes/{i}");
         if !n.is_object() { return Err(invalid(path, "expected node object")); }
         crate::scene::transform(n, &path)?;
-        let mesh = n.get("mesh").map(|v| index(v, palettes.len(), &format!("{path}/mesh"))).transpose()?;
+        let mesh = n.get("mesh").map(|v| index(v, palettes.len(), format_args!("{path}/mesh"))).transpose()?;
         if let Some(s) = n.get("skin") {
-            let skin = index(s, skins.len(), &format!("{path}/skin"))?;
+            let skin = index(s, skins.len(), format_args!("{path}/skin"))?;
             let mesh = mesh.ok_or_else(|| invalid(&path, "skin without mesh"))?;
             let len = array(&skins[skin], "joints")?.len();
             palettes[mesh] = Some(palettes[mesh].map_or(len, |old: usize|old.min(len)));
@@ -98,14 +98,13 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         return Err(invalid(format!("/accessors/{pos_index}"), "POSITION needs min and max"));
     }
     if let Some(material) = p.get("material") {
-        index(material, array(model.document(), "materials")?.len(), &format!("{path}/material"))?;
+        index(material, array(model.document(), "materials")?.len(), format_args!("{path}/material"))?;
     }
     if pos.component_type() != FLOAT || pos.width() != 3 { return Err(invalid(path, "invalid POSITION format")); }
     let n = pos.count();
-    let mut pairs = 0;
-    let mut weights = 0;
+    let mut sets = crate::document::InfluenceSets::default();
     for (name, v) in attrs {
-        let at = format!("{path}/attributes/{name}");
+        let at = format!("{path}/attributes/{}",crate::document::pointer_token(name));
         let id = index(v, accessors.len(), &at)?;
         let a = &accessors[id];
         let record = &model.document()["accessors"][id];
@@ -119,13 +118,12 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
             "TANGENT" => float && a.width() == 4,
             _ if name.starts_with("TEXCOORD_") => (float || normalized) && a.width() == 2,
             _ if name.starts_with("COLOR_") => (float || normalized) && matches!(a.width(), 3|4),
-            _ if name.starts_with("JOINTS_") => { pairs += 1; true },
-            _ if name.starts_with("WEIGHTS_") => { weights += 1; true },
-            _ => name == "POSITION" || name.starts_with('_'),
+            _ => name == "POSITION" || name.starts_with('_') || sets.observe(name).map_err(|reason| invalid(&at,reason))?,
         };
         if !good || a.count() != n { return Err(invalid(at, "invalid attribute format or count")); }
     }
-    if pairs != weights || (palette.is_some() && pairs == 0) { return Err(invalid(path, "missing paired skin attributes")); }
+    let pairs = sets.count().map_err(|reason| invalid(format!("{path}/attributes"),reason))?;
+    if palette.is_some() && pairs == 0 { return Err(invalid(path, "missing paired skin attributes")); }
     for set in 0..pairs {
         let j = field(&p["attributes"][format!("JOINTS_{set}")], accessors, &path)?;
         let w = field(&p["attributes"][format!("WEIGHTS_{set}")], accessors, &path)?;
@@ -151,7 +149,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         let path = format!("{path}/targets/{i}");
         let fields = target.as_object().filter(|v| !v.is_empty()).ok_or_else(|| invalid(&path, "empty morph target"))?;
         for (semantic, id) in fields {
-            let a = field(id, accessors, &format!("{path}/{semantic}"))?;
+            let a = field(id, accessors, &format!("{path}/{}",crate::document::pointer_token(semantic)))?;
             if !matches!(semantic.as_str(), "POSITION"|"NORMAL"|"TANGENT") || !attrs.contains_key(semantic)
                 || a.width() != 3 || a.count() != n || a.component_type() != FLOAT {
                 return Err(invalid(&path, "invalid morph data"));
@@ -200,24 +198,27 @@ impl<'a> Parsed<'a> {
         if doc["asset"]["version"] != "2.0" { return Err(invalid("/asset/version", "expected glTF 2.0")); }
         let buffers = array(doc, "buffers")?;
         let size = self.bin().len();
-        if size != 0 || !buffers.is_empty() {
+        let declared = if size != 0 || !buffers.is_empty() {
             if buffers.len() != 1 || buffers[0].get("uri").is_some() { return Err(invalid("/buffers", "expected one embedded buffer")); }
             let n = number(&buffers[0]["byteLength"], "buffer length")
                 .map_err(|_| invalid("/buffers/0/byteLength", "missing buffer length"))?;
             if n == 0 || !crate::glb::matches_bin_length(n as u64, size) { return Err(invalid("/buffers/0/byteLength", "invalid BIN length")); }
-        }
+            n
+        } else { 0 };
         let views = array(doc, "bufferViews")?;
         for (i, view) in views.iter().enumerate() {
             if view["buffer"] != 0 || view["byteLength"] == 0 || buffers.is_empty() {
                 return Err(invalid(format!("/bufferViews/{i}"), "invalid buffer or view length"));
             }
-            self.view(i).map_err(|e| invalid(format!("/bufferViews/{i}"), e.to_string()))?;
+            crate::accessor::whole_view(view,self.bin(),i,declared).map_err(|e| invalid(format!("/bufferViews/{i}"), e.to_string()))?;
         }
         for image in array(doc, "images")? {
             if let Some(id) = image.get("bufferView") { index(id, views.len(), "/images/bufferView")?; }
         }
+        let records = array(doc,"accessors")?;
         let mut accessors = Vec::new();
-        for (i, a) in array(doc, "accessors")?.iter().enumerate() {
+        accessors.try_reserve_exact(records.len()).map_err(|_| invalid("/accessors","cannot allocate accessor table"))?;
+        for (i, a) in records.iter().enumerate() {
             let path = format!("/accessors/{i}");
             crate::layout::validate_layout(doc, a, &path).map_err(|e| match e {
                 ReadError::Malformed(reason) => invalid(&path, reason),
@@ -233,7 +234,7 @@ impl<'a> Parsed<'a> {
                 let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/meshes", "missing attributes"))?;
                 for (semantic, id) in attrs {
                     if id.as_u64().is_none_or(|n| n >= accessors.len() as u64) {
-                        return Err(invalid(format!("/meshes/{i}/primitives/{j}/attributes/{semantic}"), "invalid mesh attribute index"));
+                        return Err(invalid(format!("/meshes/{i}/primitives/{j}/attributes/{}",crate::document::pointer_token(semantic)), "invalid mesh attribute index"));
                     }
                 }
             }

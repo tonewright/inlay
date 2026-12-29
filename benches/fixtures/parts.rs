@@ -27,3 +27,8 @@ pub fn model(parts: usize, seg: bool) -> Glb<'static> {
     )
     .unwrap()
 }
+
+#[allow(dead_code)]
+pub fn move_all(rows:&mut [[f32;3]]) {
+    for row in rows { row[2]=0.5; }
+}

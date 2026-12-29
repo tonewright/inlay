@@ -52,20 +52,53 @@ pub(crate) trait Views {
     fn layout(&self, index: usize, room: usize) -> Result<(View, usize)>;
 }
 
+pub(crate) struct ViewTable<'a> {
+    entries: &'a Value,
+    declared: usize,
+}
+
+impl<'a> ViewTable<'a> {
+    pub(crate) fn new(doc:&'a Value, room:usize) -> Result<Self> {
+        Ok(Self { entries:&doc["bufferViews"],declared:declared(doc,room)? })
+    }
+}
+
+impl Views for ViewTable<'_> {
+    fn layout(&self, index:usize, room:usize) -> Result<(View,usize)> {
+        Ok((View::at(self.entries,index)?,self.declared.min(room)))
+    }
+}
+
 impl Views for Value {
     fn layout(&self, index: usize, room: usize) -> Result<(View, usize)> {
-        let v = self["bufferViews"].get(index).ok_or_else(|| ReadError::Malformed(format!("buffer view {index}")))?;
-        let view = View {
+        Ok((View::at(&self["bufferViews"],index)?,declared(self,room)?))
+    }
+}
+
+pub(crate) fn declared(doc:&Value, room:usize) -> Result<usize> {
+    match doc.get("buffers") {
+        None => Ok(room),
+        Some(buffers) => Ok(number(&buffers[0]["byteLength"], "buffer length")?.min(room)),
+    }
+}
+
+impl View {
+    fn at(entries:&Value, index:usize) -> Result<Self> {
+        Self::parse(entries.get(index).ok_or_else(|| ReadError::Malformed(format!("buffer view {index}")))?)
+    }
+
+    fn parse(v:&Value) -> Result<Self> {
+        Ok(Self {
             buffer: byte_field(v, "buffer")?,
             byte_offset: byte_field(v, "byteOffset")?,
             byte_length: number(&v["byteLength"], "byteLength")?,
             byte_stride: v.get("byteStride").map(|v| number(v, "byteStride")).transpose()?,
-        };
-        let declared = match self.get("buffers") {
-            None => room,
-            Some(buffers) => number(&buffers[0]["byteLength"], "buffer length")?.min(room),
-        };
-        Ok((view, declared))
+        })
+    }
+
+    pub(crate) fn extent(v:&Value, i:usize, declared:usize) -> Result<Range<usize>> {
+        let view = Self::parse(v)?;
+        Ok(view.range(i,declared,0,view.byte_length)?.0)
     }
 }
 

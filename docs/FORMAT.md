@@ -1,6 +1,6 @@
 # GLB editing contract
 
-**Inlay 0.11 · 2026-12-29.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
+**Inlay 0.12 · 2026-12-29.** Supported layouts and byte preservation on little-endian targets. See [validation](VALIDATION.md) for the subset of glTF that Inlay checks.
 
 ## Container and accessors
 

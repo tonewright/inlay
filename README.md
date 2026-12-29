@@ -30,7 +30,8 @@ external resources or image loading, see [gltf-rs](https://docs.rs/gltf/1.4.1/gl
 | Extract positions, indices or custom attributes | `GeometryReader::of` | [Geometry](docs/VALIDATION.md#read-geometry) |
 | Check a file or edit geometry | `Parsed::validated` | [Validation](docs/VALIDATION.md#validation-scope) |
 | Change JSON while borrowing the BIN | `Editable::of` | [File layout](docs/FORMAT.md) |
-| Read attributes in corner order | `Accessor::gather_floats` | [Indexed reads](docs/STREAMS.md#gather-triangle-corners) |
+| Read selected vertex rows | `gather_floats`, `gather_integers`, `gather_influences` | [Indexed reads](docs/STREAMS.md#gather-triangle-corners) |
+| Stream indexed or implicit faces | `visit_triangles` | [Triangles](docs/STREAMS.md#visit-complete-faces) |
 | Edit joint weights | `check_skin_edit`, `mesh_influences_to_bytes` | [Skinning](docs/SKIN.md) |
 | Read custom vertex IDs | `Parsed::vertex_ids` | [Vertex identity](docs/FORMAT.md#vertex-identity) |
 | Append or reorder morphs | `append_sparse_morphs`, `remap_animated_morph_targets` | [Morph targets](docs/VALIDATION.md#add-a-position-morph) |
@@ -46,7 +47,7 @@ and commit `Cargo.lock` to keep the resolved revision.
 
 ```toml
 [dependencies]
-inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.11" }
+inlay = { git = "https://github.com/tonewright/inlay", tag = "v0.12.0" }
 ```
 
 Set `default-features = false` to omit `Editable` and its sonic-rs dependency.
@@ -80,34 +81,35 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 
 ## Performance
 
-Writing skin weights for 60,000 vertices across 400 primitives took **4.84 ms** with
-`mesh_influences_to_bytes` and **194.58 ms** with one replacement per primitive.
-Both paths produced identical files. On a packed mesh of the same size, appending one
-position morph took **130 µs** in 0.11 and **319 µs** in 0.10, excluding parsing and output.
+On a 60,000-vertex mesh with a 32-byte stride, Inlay 0.12 checked position changes
+in **62.52 µs** and read triangle indices in **9.92 µs**. These operations took 67% and
+24% less time than in 0.11 on the same Linux runner. See the [version comparison](docs/BENCHMARKS.md#version-012)
+for results on other processors and [edits across 4,000 primitives](docs/BENCHMARKS.md#parsing-and-position-edits).
 
 ### Comparison with gltf-rs
 
 Median microseconds for a 2.78 MB GLB with 60,000 vertices, a 32-byte stride and ten
 sparse targets. Lower is faster.
 
-| Operation | Inlay 0.11 | gltf-rs 1.4.1 |
+| Operation | Inlay 0.12 | gltf-rs 1.4.1 |
 | --- | ---: | ---: |
-| Parse JSON and rename a mesh | 7.27 | 17.74 |
-| Open and read positions | 107.05 | 468.87 |
-| Read positions from an open model | 92.28 | 448.59 |
-| Read indices from an open model | 18.00 | 155.80 |
-| Expand a sparse morph | 32.28 | 406.30 |
-| Assemble into a new vector | 658.99 | 646.32 |
-| Assemble into a reused vector | 105.66 | 103.71 |
-| Prepare an owned BIN and assemble | 1,175.79 | 1,738.31 |
+| Parse JSON and rename a mesh | 4.63 | 12.85 |
+| Open and read positions | 72.92 | 480.99 |
+| Read positions from an open model | 62.29 | 464.32 |
+| Read indices from an open model | 9.57 | 180.17 |
+| Expand a sparse morph | 11.95 | 443.91 |
+| Assemble into a new vector | 58.17 | 58.23 |
+| Assemble into a reused vector | 58.35 | 58.73 |
+| Prepare an owned BIN and assemble | 103.25 | 121.10 |
 
-Six paired runs with default features on one logical CPU of a Windows i9-13900KF, Rust 1.95,
-with other builds active. The rename excludes serialization. Geometry reads use `GeometryReader`.
-Inlay took less time in 2 of 6 fresh assembly runs and 1 of 6 reused-buffer runs.
-With an owned BIN, `wrap_bin` reused the allocation and won 6 of 6 runs.
+These [Linux measurements](https://github.com/tonewright/inlay/actions/runs/52513862372)
+use Rust 1.95 and a shared AMD EPYC 9V74 runner. Each row shows the medians of 15 alternating
+batches per library. The rename excludes serialization. Geometry reads use `GeometryReader`.
+Both libraries copy a borrowed BIN into the output and took about the same time here.
+If you own the BIN, `wrap_bin` can reuse its allocation. Timings vary with hardware and allocator.
 
 [Reproduce the comparison](docs/PERFORMANCE.md#compare-with-gltf-rs) · [Version comparisons](docs/BENCHMARKS.md)
 
 ## Project
 
-[Scope](docs/BOUNDARIES.md) · [Changelog](CHANGELOG.md) · [Roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md) · [Contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) · [Security](https://github.com/tonewright/inlay/blob/main/SECURITY.md) · [Source credits](docs/PROVENANCE.md) · [GPL-3.0-or-later](LICENSE)
+[Scope](docs/BOUNDARIES.md) · [Compatibility](https://github.com/tonewright/inlay/blob/main/RELEASING.md#compatibility) · [Changelog](CHANGELOG.md) · [Roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md) · [Contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) · [Security](https://github.com/tonewright/inlay/blob/main/SECURITY.md) · [Source credits](docs/PROVENANCE.md) · [GPL-3.0-or-later](LICENSE)

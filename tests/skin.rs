@@ -103,7 +103,10 @@ fn invalid_edits_do_not_mutate_storage() {
     }
     let mut bad = rows(0);
     bad.weights[2][1] = f32::NAN;
-    assert!(p.replace_influences(0,0,0,&[bad]).is_err());
+    for (row,key) in [(bad,"WEIGHTS_0"),(rows(1),"JOINTS_0")] {
+        assert!(matches!(p.replace_influences(0,0,0,&[row]),Err(inlay::ReadError::Invalid{path,..})
+            if path==format!("/meshes/0/primitives/0/attributes/{key}")));
+    }
     let mut few = rows(0);
     few.weights.pop();
     assert!(p.replace_influences(0,0,0,&[few]).is_err());
@@ -194,6 +197,19 @@ fn legacy_sparse_morphs_need_an_explicit_opt_in() {
     assert_eq!(out,[[2.;3],[0.;3]]);
     p.targets[0].moved.gather_floats(&[1,2], &mut out).unwrap();
     assert_eq!(out,[[0.;3],[1.;3]]);
+    let mut repeated = [[0.;3];3];
+    p.targets[0].moved.gather_floats(&[2,0,2], &mut repeated).unwrap();
+    assert_eq!(repeated,[[1.;3],[2.;3],[1.;3]]);
+    let mut huge = doc.clone();
+    huge["accessors"][pos].as_object_mut().unwrap().remove("bufferView");
+    huge["accessors"][pos]["count"] = json!((inlay::DEFAULT_DECODE_BYTES/12+1).next_multiple_of(3));
+    huge["accessors"][target]["count"] = huge["accessors"][pos]["count"].clone();
+    let primitive = inlay::triangles::legacy_primitives(&huge,&bin,&huge["meshes"][0]).unwrap().remove(0);
+    let delta = &primitive.targets[0].moved;
+    delta.gather_floats(&[0],&mut repeated[..1]).unwrap();
+    assert_eq!(repeated[0],[2.;3]);
+    assert!(matches!(delta.gather_floats(&[2,0],&mut repeated[..2]),Err(inlay::ReadError::Limit {..})));
+    assert_eq!(repeated[..2],[[2.;3],[2.;3]]);
     bin[36..44].fill(0);
     assert!(inlay::triangles::legacy_primitives(&doc,&bin,mesh).is_err());
 }
@@ -277,4 +293,59 @@ fn batch_skin_checks_all_lanes_before_promoting_or_patching_any() {
     alias.document_mut()["meshes"][0]["primitives"][1]["attributes"]["JOINTS_0"] = json!(1);
     assert!(alias.check_skin_edit(0,0).is_err());
     assert!(alias.mesh_influences_to_bytes(0,0,&batch,Widen).is_err());
+}
+
+#[test]
+fn set_names_must_be_canonical_paired_and_gapless() {
+    for name in ["_0", "", "+0", "00", "1", "99", "4294967296000000000000"] {
+        let attrs = json!({format!("JOINTS_{name}"):0,format!("WEIGHTS_{name}"):1});
+        assert!(inlay::influence_set_count(&attrs).is_err());
+    }
+    assert!(inlay::influence_set_count(&json!({"JOINTS_0":0})).is_err());
+    let attrs = json!({"WEIGHTS_~/":1});
+    assert!(matches!(inlay::influence_set_count(&attrs), Err(inlay::ReadError::Invalid {path,..})
+        if attrs.pointer(&path)==Some(&json!(1))));
+    assert_eq!(inlay::influence_set_count(&json!({"_JOINTS_0":0})).unwrap(),0);
+    let bytes = model(2,true);
+    let mut p = Parsed::of(&bytes).unwrap();
+    let attrs = &mut p.document_mut()["meshes"][0]["primitives"][0]["attributes"];
+    attrs["JOINTS_1"] = json!(1);
+    attrs["WEIGHTS_1"] = json!(2);
+    assert_eq!(p.triangles(0).unwrap()[0].influence_set_count().unwrap(),2);
+    assert_eq!(p.checked_geometry().unwrap().primitives(0).unwrap()[0].influence_set_count(),2);
+    let attrs = &mut p.document_mut()["meshes"][0]["primitives"][0]["attributes"];
+    attrs.as_object_mut().unwrap().remove("WEIGHTS_1");
+    attrs["WEIGHTS_01"] = json!(2);
+    assert!(matches!(p.triangles(0).unwrap()[0].influence_set_count(), Err(inlay::ReadError::Invalid {path,..})
+        if path=="/attributes/WEIGHTS_01"));
+    assert!(matches!(p.check_skin_edit(0,0), Err(inlay::ReadError::Invalid {path,..})
+        if path=="/meshes/0/primitives/0/attributes/WEIGHTS_01"));
+    assert!(matches!(p.validate(), Err(inlay::ReadError::Invalid {path,..})
+        if path=="/meshes/0/primitives/0/attributes/WEIGHTS_01"));
+}
+
+#[test]
+fn integer_gathers_pad_truncate_and_keep_duplicate_indices() {
+    for wide in [false,true] {
+        let bytes = model(2,wide);
+        let mut p = Parsed::of(&bytes).unwrap();
+        let mut set = rows(1);
+        set.joints[1] = [0,1,0,1];
+        set.weights[1] = [0.25,0.75,0.,0.];
+        p.replace_influences(0,0,0,&[set]).unwrap();
+        let j = p.accessor(1).unwrap();
+        let mut ids = [[99;4];3];
+        let mut weights = [[-1.;4];3];
+        j.gather_influences(&p.accessor(2).unwrap(),&[1,0,1],&mut ids,&mut weights).unwrap();
+        assert_eq!(ids,[[0,1,0,1],[1,0,0,0],[0,1,0,1]]);
+        assert_eq!(weights,[[0.25,0.75,0.,0.],[1.,0.,0.,0.],[0.25,0.75,0.,0.]]);
+        let mut out = [[99;5];3];
+        j.gather_integers(&[1,1,0],&mut out).unwrap();
+        assert_eq!(out,[[0,1,0,1,0],[0,1,0,1,0],[1,0,0,0,0]]);
+        let mut pair = [[99;2];2];
+        j.gather_integers(&[0,1],&mut pair).unwrap();
+        assert_eq!(pair,[[1,0],[0,1]]);
+        assert!(p.accessor(2).unwrap().gather_integers(&[0,1],&mut pair).is_err());
+        assert_eq!(pair,[[1,0],[0,1]]);
+    }
 }

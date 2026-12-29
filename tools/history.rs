@@ -16,8 +16,22 @@ fn batch<T>(f: &mut impl FnMut() -> T) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / count as f64
 }
 
+fn timing(name:&str, current:f64, baseline:f64) {
+    println!("{name:22} {current:>12} us {baseline:>12} us {:6.2}x", baseline/current);
+}
+
 fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl FnMut() -> T) {
     assert!(ours() == other(), "{name} outputs differ");
+    if cfg!(feature="allocation-counter") {
+        #[cfg(feature="allocation-counter")]
+        {
+            let a = allocation_counter::measure(|| drop(black_box(ours())));
+            let b = allocation_counter::measure(|| drop(black_box(other())));
+            println!("heap|{name}|{}|{}",i128::from(a.count_total)-i128::from(b.count_total),
+                i128::from(a.bytes_max)-i128::from(b.bytes_max));
+        }
+        return;
+    }
     let (mut a, mut b) = ([0.; 15], [0.; 15]);
     for i in 0..15 {
         if i % 2 == 0 {
@@ -30,7 +44,7 @@ fn pair<T: PartialEq>(name: &str, mut ours: impl FnMut() -> T, mut other: impl F
     }
     a.sort_by(f64::total_cmp);
     b.sort_by(f64::total_cmp);
-    println!("{name:22} {:10.2} us {:10.2} us {:6.2}x", a[7], b[7], b[7] / a[7]);
+    timing(name,a[7],b[7]);
 }
 
 
@@ -91,7 +105,7 @@ fn main() {
         }
         current.sort_by(f64::total_cmp);
         baseline.sort_by(f64::total_cmp);
-        println!("{:22} {:10.2} us {:10.2} us {:6.2}x","append only",current[15],baseline[15],baseline[15]/current[15]);
+        timing("append only",current[15],baseline[15]);
         let (doc,bin)=inlay::chunks(&f).unwrap();
         let cut=doc["bufferViews"][1]["byteOffset"].as_u64().unwrap() as usize;
         macro_rules! segmented {
@@ -109,9 +123,33 @@ fn main() {
         pair("compare edit",||a.check_position_changes(&ea,0).unwrap(),||b.check_position_changes(&eb,0).unwrap());
         pair("compare pieces",||split_a.check_position_changes(&ea,0).unwrap(),||split_b.check_position_changes(&eb,0).unwrap());
         both!("edit pieces",lib,_p,segmented!(lib).positions_to_bytes(0,&points).unwrap());
-        let text=doc.to_string();
-        both!("assemble fresh",lib,_p,lib::glb::Frame::new(&text,bin).unwrap().to_vec());
-        both!("owned wrap",lib,_p,{let mut bytes=Vec::with_capacity(f.len()+64);bytes.extend_from_slice(bin);lib::glb::wrap_bin(&text,&mut bytes).unwrap();bytes});
+        #[cfg(feature="recent")]
+        {
+            let ga=inlay::GeometryReader::of(&f).unwrap();
+            let gb=oldinlay::GeometryReader::of(&f).unwrap();
+            pair("open positions",||ga.positions(0).unwrap(),||gb.positions(0).unwrap());
+            pair("open indices",||ga.triangle_indices(0,0).unwrap(),||gb.triangle_indices(0,0).unwrap());
+            pair("open expand",||ga.accessor(2).unwrap().values().unwrap(),||gb.accessor(2).unwrap().values().unwrap());
+            pair("visit positions",||a.visit_positions(0,0,|_,v|{black_box(v);Ok(())}).unwrap(),
+                ||b.visit_positions(0,0,|_,v|{black_box(v);Ok(())}).unwrap());
+            pair("storage checks",||a.validate_storage().unwrap(),||b.validate_storage().unwrap());
+            pair("document checks",||a.validate_document().unwrap(),||b.validate_document().unwrap());
+        }
+        let text=std::str::from_utf8(&f[inlay::json_chunk(&f).unwrap()]).unwrap();
+        both!("assemble fresh",lib,_p,lib::glb::Frame::new(black_box(text),black_box(bin)).unwrap().to_vec());
+        let mut left = Vec::with_capacity(f.len());
+        let mut right = Vec::with_capacity(f.len());
+        if std::env::var_os("INLAY_SWAP_BUFFERS").is_some() { std::mem::swap(&mut left,&mut right); }
+        pair("assemble reused", || {
+            inlay::glb::Frame::new(black_box(text),black_box(bin)).unwrap().assemble_into(&mut left);
+            black_box(&left).len()
+        }, || {
+            oldinlay::glb::Frame::new(black_box(text),black_box(bin)).unwrap().assemble_into(&mut right);
+            black_box(&right).len()
+        });
+        assert_eq!(left,right);
+        assert_eq!(left,f);
+        both!("owned wrap",lib,_p,{let mut bytes=Vec::with_capacity(f.len()+64);bytes.extend_from_slice(bin);lib::glb::wrap_bin(text,&mut bytes).unwrap();bytes});
     }
     let skin=fixtures::skin(60000);
     println!("60000 skinned vertices, {} bytes",skin.len());

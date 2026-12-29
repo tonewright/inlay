@@ -1,10 +1,10 @@
 # GitHub releases
 
-**Release policy · 2026-12-26.** Preview the notes for a verified commit on `main`. Creating a release requires a separate manual choice. No workflow changes visibility or publishes to a registry.
+**Release policy · 2026-12-29.** Preview the notes for a verified commit on `main`. Creating a release requires a separate manual choice. No workflow changes visibility or publishes to a registry.
 
 ## Compatibility
 
-The minimum supported Rust version for 0.11 is 1.95.0. Test the declared minimum on all CI platforms.
+The minimum supported Rust version for 0.12 is 1.95.0. Test the declared minimum on all CI platforms.
 Announce any increase with migration instructions in a new minor release before 1.0.
 Keep patch releases source-compatible. Record intentional breaks at minor boundaries.
 Review the error variants, feature defaults and public dependency types together with method signatures.
@@ -13,6 +13,32 @@ The Git package stays `inlay` so existing dependency keys work. The unrelated re
 uses that name. If registry distribution is reconsidered, recheck `inlay-glb` and preserve the Rust
 library target name `inlay`. No registry name is reserved. The [license record](docs/PROVENANCE.md)
 continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review supports a change.
+
+### API review for 0.12
+
+Compared with 0.11, 0.12 adds six functions and methods. No existing public function
+signature changed. The default `editable` feature, dependency versions and minimum Rust
+version are unchanged. CI checks the default and minimal APIs against the 0.11 release.
+
+| Addition | Caller responsibility |
+| --- | --- |
+| `Accessor::gather_integers` and `gather_influences` | Provide equally sized selections and output slices. Check palette membership separately. |
+| `influence_set_count` on an attribute map, a triangle primitive or a checked primitive | Choose how many complete pairs the application supports. |
+| `triangles::Primitive::visit_triangles` | Choose the vertex offset and discard partial output on error. |
+
+The [migration examples](docs/STREAMS.md) cover repeated selections and rebased triangles.
+Use `ReadError` variants for control flow. Diagnostic text and the precision of a field
+path can change as checks become more specific.
+
+### Before committing to 1.0
+
+| Compatibility risk | What to verify |
+| --- | --- |
+| Callers construct `Limits` and `InfluenceSet` with struct literals. | Adding fields breaks those literals. Provide a construction path before adding a field or restricting construction. Include a const use of `Limits` in migration tests. |
+| Callers match `AccessorRole`, `Component` and `Dimensions` exhaustively. | Decide which sets are closed. For an extensible set, introduce a fallback match in examples before requiring one. |
+| Triangle descriptors expose counts and owned accessors. | Check both borrowed reads and moving out an accessor before making fields private. A getter alone cannot replace a move. |
+| JSON values cross the API boundary. | Test callers using `serde_json::Value` and the optional `editable` re-exports before upgrading either JSON dependency. |
+| Signatures alone cannot express fidelity. | Keep fixtures for byte-identical no-ops, signed zero, selected rows, explicit legacy reads and failure before output. |
 
 ## Before a visibility change
 

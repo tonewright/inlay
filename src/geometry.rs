@@ -19,12 +19,6 @@ pub struct InfluenceSet {
     pub weights: Vec<[f32; 4]>,
 }
 
-pub(crate) fn check_joints(j: &Accessor<'_>, w: &Accessor<'_>, count: usize) -> bool {
-    j.width() == 4 && w.width() == 4 && j.count() == count && w.count() == count
-        && matches!(j.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && !j.normalized()
-        && (w.component_type() == FLOAT || (matches!(w.component_type(), UNSIGNED_BYTE | UNSIGNED_SHORT) && w.normalized()))
-}
-
 pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output: Option<&mut Vec<u32>>) -> Result<()> {
     if a.width() != 1 || !a.integral() || a.normalized() {
         return Err(invalid(path, "invalid index format"));
@@ -37,7 +31,11 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
     })
 }
 
-pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+    read_index_blocks::<1024>(a,vertices,path,visit)
+}
+
+pub(crate) fn read_index_blocks<const N:usize>(a:&Accessor<'_>, vertices:usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     // glTF reserves the largest index of each component type for primitive restart.
     let restart = match a.component_type() {
@@ -46,14 +44,43 @@ pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut vis
         _ => u32::MAX,
     };
     let limit = vertices.min(restart as usize) as u32;
-    let mut ids = [0; 1024];
-    for start in (0..a.count()).step_by(ids.len()) {
-        let end = start.saturating_add(ids.len()).min(a.count());
-        let block = &mut ids[..end - start];
-        a.index_range(start..end, block)?;
-        // Reduce the common valid case without branching per corner. Locate errors only on failure.
-        if block.iter().fold(0, |bad, &id| bad | u32::from(id >= limit)) != 0
-            && let Some(i) = block.iter().position(|&id| id >= limit) {
+    use crate::accessor::PackedIndices;
+    let packed = a.packed_indices();
+    let invalid_word = |rows:&[u32]| rows.iter().fold(0, |bad, &id| bad | u32::from(id >= limit)) != 0;
+    let mut ids = [0; N];
+    for start in (0..a.count()).step_by(N) {
+        let end = start.saturating_add(N).min(a.count());
+        let dst = &mut ids[..end - start];
+        let mut bad = false;
+        // Check narrow indices while widening. Only scan for the first bad corner on error.
+        let block: &[u32] = match &packed {
+            Some(PackedIndices::Bytes(src)) => {
+                for (id,&v) in dst.iter_mut().zip(&src[start..end]) {
+                    bad |= v >= limit as u8;
+                    *id = u32::from(v);
+                }
+                dst
+            }
+            Some(PackedIndices::Shorts(src)) => {
+                for (id,&pair) in dst.iter_mut().zip(&src[start..end]) {
+                    let v = u16::from_le_bytes(pair);
+                    bad |= v >= limit as u16;
+                    *id = u32::from(v);
+                }
+                dst
+            }
+            Some(PackedIndices::Words(src)) => {
+                let rows = &src[start..end];
+                bad = invalid_word(rows);
+                rows
+            }
+            None => {
+                a.index_range(start..end, dst)?;
+                bad = invalid_word(dst);
+                dst
+            }
+        };
+        if bad && let Some(i) = block.iter().position(|&id| id >= limit) {
             return Err(invalid(path, format!("invalid vertex index at corner {}", start + i)));
         }
         visit(block)?;
@@ -63,7 +90,7 @@ pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, mut vis
 
 pub(crate) fn influences(j: &Accessor<'_>, w: &Accessor<'_>, n: usize, palette: usize,
     path: &str, mut output: Option<&mut InfluenceSet>) -> Result<()> {
-    if !check_joints(j, w, n) { return Err(invalid(path, "invalid joint or weight layout")); }
+    if !j.matches_weights(w,n) { return Err(invalid(path, "invalid joint or weight layout")); }
     budget(n, JOINTS_U16_BYTES + WEIGHTS_BYTES, if output.is_some() { j.decode_limit() } else { DEFAULT_DECODE_BYTES })?;
     if let Some(out) = &mut output {
         out.joints.reserve_exact(n);
@@ -88,10 +115,14 @@ pub(crate) fn influence_blocks(j:&Accessor<'_>, w:&Accessor<'_>, n:usize, palett
         let weights = &mut weights[..end - start];
         j.integers(start..end, ids)?;
         w.floats(start..end, weights)?;
-        if let Some(i) = ids.iter().position(|v| v.iter().any(|&id| id as usize >= palette)) {
+        let bad_id = |&id:&u32| id as usize >= palette;
+        if ids.as_flattened().iter().fold(false, |bad,id| bad | bad_id(id))
+            && let Some(i) = ids.iter().position(|v| v.iter().any(bad_id)) {
             return Err(invalid(path, format!("invalid joint at vertex {}", start + i)));
         }
-        if let Some(i) = weights.iter().position(|row| row.iter().any(|v| !(0.0..=1.0).contains(v))) {
+        let bad_weight = |&v:&f32| !(0.0..=1.0).contains(&v);
+        if weights.as_flattened().iter().fold(false, |bad,w| bad | bad_weight(w))
+            && let Some(i) = weights.iter().position(|row| row.iter().any(bad_weight)) {
             return Err(invalid(path, format!("invalid weights at vertex {}", start + i)));
         }
         visit(start,ids,weights)?;
@@ -124,6 +155,10 @@ pub(crate) fn decode_positions<'a>(count: usize, get: impl Fn(usize) -> Result<A
     collect_positions(&accessors)
 }
 
+pub(crate) fn nonfinite_xyz(points:&[[f32;3]]) -> bool {
+    points.as_flattened().iter().fold(false, |bad,v| bad | !v.is_finite())
+}
+
 fn collect_positions(accessors: &[PositionRows<'_>]) -> Result<Vec<[f32; 3]>> {
     let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count));
     budget(total, F32_VEC3_BYTES, accessors[0].limit)?;
@@ -136,7 +171,7 @@ fn collect_positions(accessors: &[PositionRows<'_>]) -> Result<Vec<[f32; 3]>> {
             out.extend(bytes.chunks(stride).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..F32_VEC3_BYTES])));
         }
     }
-    if out.iter().flatten().fold(false, |bad,v| bad | !v.is_finite()) {
+    if nonfinite_xyz(&out) {
         return Err(ReadError::Malformed("nonfinite positions".into()));
     }
     Ok(out)
@@ -216,7 +251,7 @@ impl Parsed<'_> {
     pub fn visit_indices(&self, mesh:usize, primitive:usize, visit:impl FnMut(&[u32])->Result<()>) -> Result<usize> {
         let path = format!("/meshes/{mesh}/primitives/{primitive}/indices");
         let (a, vertices) = self.triangle_stream(mesh, primitive, &path)?;
-        self.check_work(a.count())?;
+        self.limits().check_work(a.count())?;
         index_blocks(&a, vertices, &path, visit)?;
         Ok(a.count())
     }
@@ -226,20 +261,14 @@ impl Parsed<'_> {
         self.visit_indices(mesh,primitive, |_| Ok(())).map(|n| n/3)
     }
 
-    fn check_work(&self, n:usize) -> Result<()> {
-        let limit=self.limits().validation_elements;
-        if n>limit {return Err(ReadError::ValidationLimit {limit});}
-        Ok(())
-    }
-
     /// Visit checked four-lane sets with the first vertex number of each block.
     /// Joint slots are decoded as unsigned integers. Discard partial results on error.
     pub fn visit_influences(&self, mesh:usize, primitive:usize, set:usize, palette:usize,
         visit:impl FnMut(usize,&[[u32;4]],&[[f32;4]])->Result<()>) -> Result<()> {
         let (j, w, n) = self.influence_streams(mesh, primitive, set)?;
         let path=format!("/meshes/{mesh}/primitives/{primitive}/attributes");
-        if !check_joints(&j,&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
-        self.check_work(n)?;
+        if !j.matches_weights(&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
+        self.limits().check_work(n)?;
         influence_blocks(&j,&w,n,palette,&path,visit)
     }
 
@@ -248,7 +277,7 @@ impl Parsed<'_> {
         visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let a=self.attribute(mesh,primitive,"POSITION")?;
         a.check_position_format()?;
-        self.check_work(a.count())?;
+        self.limits().check_work(a.count())?;
         a.position_blocks(visit)
     }
 
@@ -320,16 +349,25 @@ impl Accessor<'_> {
     }
 
     pub(crate) fn position_blocks(&self,mut visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
-        let a=self;
-        let mut rows=[[0.;3]; XYZ_BLOCK_ROWS];
-        for start in (0..a.count()).step_by(rows.len()) {
-            let end=start.saturating_add(rows.len()).min(a.count());
-            let part=&mut rows[..end-start];
-            a.floats(start..end,part)?;
-            if !part.as_flattened().iter().all(|v|v.is_finite()) {return Err(invalid("/POSITION","nonfinite position"));}
-            visit(start,part)?;
+        let mut emit = |start, part:&[[f32;3]]| {
+            if nonfinite_xyz(part) {
+                return Err(invalid("/POSITION","nonfinite position"));
+            }
+            visit(start,part)
+        };
+        if self.stride()==F32_VEC3_BYTES && self.has_base() && !self.is_sparse()
+            && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(self.dense_xyz()?) {
+            for (i,part) in rows.chunks(XYZ_BLOCK_ROWS).enumerate() { emit(i*XYZ_BLOCK_ROWS,part)?; }
+        } else {
+            let mut rows=[[0.;3]; XYZ_BLOCK_ROWS];
+            for start in (0..self.count()).step_by(rows.len()) {
+                let end=start.saturating_add(rows.len()).min(self.count());
+                let part=&mut rows[..end-start];
+                self.floats(start..end,part)?;
+                emit(start,part)?;
+            }
         }
-        Ok(a.count())
+        Ok(self.count())
     }
 
 }

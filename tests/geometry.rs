@@ -237,10 +237,49 @@ fn retained_geometry_reuses_checked_streams() {
 }
 
 #[test]
+fn sparse_indices_replace_restart_before_range_checks() {
+    let doc = json!({
+        "asset":{"version":"2.0"}, "buffers":[{"byteLength":14}],
+        "bufferViews":[{"buffer":0,"byteLength":6},
+            {"buffer":0,"byteOffset":8,"byteLength":1},
+            {"buffer":0,"byteOffset":12,"byteLength":2}],
+        "accessors":[{"componentType":5126,"type":"VEC3","count":3},
+            {"bufferView":0,"componentType":5123,"type":"SCALAR","count":3,
+             "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
+    });
+    let read = |value| {
+        let bytes = vec![2,0,255,255,0,0,0,0,1,0,0,0,value,0];
+        let file = Parsed::built(Cow::Borrowed(&doc),vec![inlay::chunk::Piece::Bytes(Cow::Owned(bytes))]);
+        file.triangle_indices(0,0)
+    };
+    assert_eq!(read(1).unwrap(),[2,1,0]);
+    assert!(matches!(read(3),Err(inlay::ReadError::Invalid{reason,..}) if reason=="invalid vertex index at corner 1"));
+}
+
+#[test]
+fn unaligned_word_indices_read_the_last_partial_block() {
+    let count = 1026;
+    let doc = json!({
+        "asset":{"version":"2.0"}, "buffers":[{"byteLength":count*4}],
+        "bufferViews":[{"buffer":0,"byteLength":count*4}],
+        "accessors":[{"componentType":5126,"type":"VEC3","count":100000},
+            {"bufferView":0,"componentType":5125,"type":"SCALAR","count":count}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
+    });
+    let mut storage = vec![0u32;count+1];
+    let bytes = &mut bytemuck::cast_slice_mut::<_,u8>(&mut storage)[1..1+count*4];
+    let ids:Vec<u32> = (0..count as u32).map(|i| 70000+i).collect();
+    bytes.copy_from_slice(bytemuck::cast_slice(&ids));
+    let file = Parsed::built(Cow::Borrowed(&doc),vec![inlay::chunk::Piece::Bytes(Cow::Borrowed(bytes))]);
+    assert_eq!(file.triangle_indices(0,0).unwrap(),ids);
+}
+
+#[test]
 fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
     for (width,component,restart) in [(1,5121,255u32),(2,5123,65535),(4,5125,u32::MAX)] {
         for (vertices,bad) in [(3,3),(u32::MAX,restart)] {
-            let count = 1029;
+            let count = 1539;
             let mut raw = vec![0u8;count*width];
             let doc = json!({
                 "asset":{"version":"2.0"},
@@ -251,7 +290,7 @@ fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
             });
             raw[1023*width..1024*width].copy_from_slice(&(bad-1).to_le_bytes()[..width]);
-            for corner in [1025,1028] {
+            for corner in [1537,1538] {
                 raw[corner*width..(corner+1)*width].copy_from_slice(&bad.to_le_bytes()[..width]);
             }
             let file = Parsed::built(Cow::Owned(doc),vec![inlay::chunk::Piece::Bytes(Cow::Owned(raw))]);
@@ -259,7 +298,83 @@ fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
             let err = file.visit_indices(0,0,|block| { accepted += block.len(); Ok(()) }).unwrap_err();
             assert_eq!(accepted,1024);
             assert!(matches!(err,inlay::ReadError::Invalid{path,reason}
-                if path=="/meshes/0/primitives/0/indices" && reason=="invalid vertex index at corner 1025"));
+                if path=="/meshes/0/primitives/0/indices" && reason=="invalid vertex index at corner 1537"));
+            let p = file.triangles(0).unwrap().remove(0);
+            let mut faces = Vec::new();
+            let err = p.visit_triangles(0, |face| { faces.push(face); Ok(()) }).unwrap_err();
+            assert_eq!(faces.len(),512);
+            assert_eq!(faces[341],[bad-1,0,0]);
+            assert!(matches!(err,inlay::ReadError::Invalid{path,reason}
+                if path=="/indices" && reason=="invalid vertex index at corner 1537"));
+        }
+    }
+}
+
+#[test]
+fn explicit_and_implicit_triangles_rebase_and_stop_at_limits() {
+    let mut m = make();
+    m.document_mut()["meshes"][0]["primitives"][1].as_object_mut().unwrap().remove("indices");
+    let mut faces = Vec::new();
+    for p in m.triangles(0).unwrap() {
+        assert_eq!(p.visit_triangles(p.base as u32,|t| { faces.push(t); Ok(()) }).unwrap(),1);
+        assert!(p.visit_triangles(u32::MAX-1, |_| panic!()).is_err());
+        assert!(p.visit_triangles(0, |_| Err(inlay::ReadError::Malformed("stop".into()))).is_err());
+    }
+    assert_eq!(faces,[[0,1,2],[3,4,5]]);
+    let bytes = m.to_bytes().unwrap();
+    let limited = Parsed::of_with_limits(&bytes, inlay::Limits {validation_elements:2,..Default::default()}).unwrap();
+    for p in limited.triangles(0).unwrap() {
+        assert!(matches!(p.visit_triangles(0, |_| panic!()),Err(inlay::ReadError::ValidationLimit {limit:2})));
+    }
+}
+
+#[test]
+fn attribute_errors_escape_the_semantic_in_the_document_pointer() {
+    let mut m=make();
+    let attrs=&mut m.document_mut()["meshes"][0]["primitives"][0]["attributes"];
+    attrs["_A~/B"]=attrs["_SAMPLE"].clone();
+    let err=m.attribute_f32::<3>(0,0,"_A~/B").unwrap_err();
+    let inlay::ReadError::Invalid {path,..}=err else {panic!()};
+    assert_eq!(path,"/meshes/0/primitives/0/attributes/_A~0~1B");
+    assert_eq!(m.document().pointer(&path),Some(&json!(1)));
+}
+
+#[test]
+fn only_legacy_empty_indices_can_suppress_triangle_visits() {
+    let mut m=make();
+    let primitive=&mut m.document_mut()["meshes"][0]["primitives"][0];
+    let id=primitive.as_object_mut().unwrap().remove("indices").unwrap();
+    let mut implicit=m.triangles(0).unwrap().remove(0);
+    implicit.corners=0;
+    assert!(implicit.visit_triangles(0, |_| panic!()).is_err());
+    assert!(implicit.corner_vertices().is_err());
+
+    let doc=m.document_mut();
+    doc["accessors"][id.as_u64().unwrap() as usize]["count"]=json!(0);
+    doc["meshes"][0]["primitives"][0]["indices"]=id;
+    let doc=m.document();
+    let mut legacy=inlay::triangles::legacy_primitives(doc,m.bin(),&doc["meshes"][0]).unwrap().remove(0);
+    assert_eq!(legacy.visit_triangles(0, |_| panic!()).unwrap(),0);
+    assert!(legacy.corner_vertices().unwrap().is_empty());
+    legacy.corners=legacy.count;
+    assert!(legacy.visit_triangles(0, |_| panic!()).is_err());
+}
+
+#[test]
+fn ordered_and_random_sparse_gathers_match_dense_without_scratch() {
+    let mut bin = Bin::default();
+    let target = bin.morph(300,&(1..300).step_by(2).map(|i|(i,[i as f32;3])).collect::<Vec<_>>()).unwrap();
+    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bin.byte_length()}],
+        "accessors":bin.accessors(),"bufferViews":bin.views()});
+    let bytes = Parsed::built(Cow::Owned(doc),bin.into_pieces()).to_bytes().unwrap();
+    let m = Parsed::of_with_limits(&bytes,inlay::Limits {decoded_bytes:0,..Default::default()}).unwrap();
+    let a = m.accessor(target).unwrap();
+    for ids in [(17..149).flat_map(|i| [i,i]).collect::<Vec<_>>(), vec![299,0,1,1,83], (1..300).rev().collect()] {
+        let mut out = vec![[42.;4];ids.len()];
+        a.gather_floats(&ids,&mut out).unwrap();
+        for (i,row) in ids.into_iter().zip(out) {
+            let v = if i%2 == 0 {0.} else {i as f32};
+            assert_eq!(row,[v,v,v,0.]);
         }
     }
 }

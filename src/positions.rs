@@ -6,7 +6,7 @@
 use crate::format::{FLOAT, F32_VEC3_BYTES};
 use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, Result, layout::laid, document::{number, byte_field}};
+use crate::{Parsed, ReadError, Result, layout::{ViewTable, laid}, document::{number, byte_field}};
 
 type Edits<'p> = Vec<(Span, &'p [[f32;3]])>;
 
@@ -26,23 +26,67 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
     })
 }
 
+// A dynamic slice comparison can call memcmp once per vertex. Specialize
+// short four-byte-aligned gaps up to two 16-byte loads.
+fn same_gaps(left: &[u8], right: &[u8], stride: usize) -> bool {
+    #[cfg_attr(target_env = "msvc", inline(never))]
+    fn fixed<const STEP: usize>(a: &[u8], b: &[u8]) -> bool {
+        let n = STEP - F32_VEC3_BYTES;
+        let a = a.as_chunks::<STEP>().0;
+        let b = b.as_chunks::<STEP>().0;
+        let same = |(x,y): (&[u8; STEP], &[u8; STEP])| x[..n] == y[..n];
+        // On MSVC, grouping wide gaps can turn each comparison into a memcmp call.
+        if n <= 16 || cfg!(target_env = "msvc") { return a.iter().zip(b).all(same); }
+
+        // Test four wider gaps per branch so their loads can overlap.
+        let (rows,tail) = a.as_chunks::<4>();
+        let (other,rest) = b.as_chunks::<4>();
+        rows.iter().zip(other).all(|(x,y)| (0..4).fold(true, |ok,i| ok & same((&x[i],&y[i]))))
+            && tail.iter().zip(rest).all(same)
+    }
+    // Skip the first XYZ. Each full step now starts with the gap before the next XYZ.
+    let a = &left[F32_VEC3_BYTES..];
+    let b = &right[F32_VEC3_BYTES..];
+    match stride {
+        16 => fixed::<16>(a, b),
+        20 => fixed::<20>(a, b),
+        24 => fixed::<24>(a, b),
+        28 => fixed::<28>(a, b),
+        32 => fixed::<32>(a, b),
+        36 => fixed::<36>(a, b),
+        40 => fixed::<40>(a, b),
+        44 => fixed::<44>(a, b),
+        _ => {
+            let n = stride - F32_VEC3_BYTES;
+            a.chunks_exact(stride).zip(b.chunks_exact(stride)).all(|(x, y)| x[..n] == y[..n])
+        }
+    }
+}
+
 fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
     let (Some(a),Some(b)) = (left.as_object(),right.as_object()) else {return false};
     if a.len()!=b.len() || a.iter().any(|(k,v)| k!="accessors" && b.get(k)!=Some(v)) {return false;}
     let (Some(a),Some(b)) = (left["accessors"].as_array(),right["accessors"].as_array()) else {return false};
     if a.len()!=b.len() {return false;}
+    let same_position = |x:&Value,y:&Value| {
+        let (Some(x),Some(y)) = (x.as_object(),y.as_object()) else {return false};
+        let bound = |k:&str| k=="min" || k=="max";
+        x.iter().all(|(k,v)| bound(k) || y.get(k)==Some(v))
+            && y.keys().all(|k| bound(k) || x.contains_key(k))
+    };
+    if let [s] = spans {
+        let i = s.accessor;
+        return a[..i]==b[..i] && same_position(&a[i],&b[i]) && a[i+1..]==b[i+1..];
+    }
     let allowed: std::collections::BTreeSet<_> = spans.iter().map(|s|s.accessor).collect();
     a.iter().zip(b).enumerate().all(|(id,(x,y))| {
-        if !allowed.contains(&id) {return x==y;}
-        let (Some(x),Some(y)) = (x.as_object(),y.as_object()) else {return false};
-        let same = |k:&str| k=="min" || k=="max" || x.get(k)==y.get(k);
-        x.keys().chain(y.keys()).all(|k|same(k))
+        if allowed.contains(&id) {same_position(x,y)} else {x==y}
     })
 }
 
 impl Span {
-    fn resolve(doc: &Value, bin: usize, accessor: usize) -> Result<Self> {
-        let a = &doc["accessors"][accessor];
+    fn resolve(accessors:&Value, views:&ViewTable<'_>, room:usize, accessor:usize) -> Result<Self> {
+        let a = &accessors[accessor];
         if a.get("extensions").is_some() {
             return Err(ReadError::Unsupported("extended position accessor".into()));
         }
@@ -53,7 +97,7 @@ impl Span {
         let count = number(&a["count"], "vertex count")?;
         let view = number(&a["bufferView"], "position view")?;
         let offset = byte_field(a, "byteOffset")?;
-        let (bytes, stride) = laid(doc, bin, view, offset, count, F32_VEC3_BYTES)?;
+        let (bytes, stride) = laid(views, room, view, offset, count, F32_VEC3_BYTES)?;
         if count == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
             return Err(ReadError::Malformed("empty or misaligned positions".into()));
         }
@@ -80,9 +124,13 @@ pub fn bounds(points: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3])> {
 
 impl<'a> Parsed<'a> {
     fn position_spans(&self, mesh: usize) -> Result<Vec<Span>> {
+        let doc = self.document();
+        let accessors = &doc["accessors"];
+        let room = self.bin().len();
+        let views = ViewTable::new(doc,room)?;
         self.position_primitives(mesh)?.iter().map(|p| {
             let at = crate::document::attribute_id(p, "POSITION")?;
-            Span::resolve(self.document(), self.bin().len(), at)
+            Span::resolve(accessors,&views,room,at)
         }).collect()
     }
 
@@ -118,10 +166,8 @@ impl<'a> Parsed<'a> {
         let mut b = Cursor::new(edit.bin().runs());
         if let [s] = spans.as_slice()
             && let (Some(x),Some(y)) = (self.bin().at(s.bytes.clone()),edit.bin().at(s.bytes.clone())) {
-            let gaps = s.stride - F32_VEC3_BYTES;
             if !a.equal(&mut b, 0..s.bytes.start)
-                || (gaps != 0 && x[F32_VEC3_BYTES..].chunks_exact(s.stride).zip(y[F32_VEC3_BYTES..].chunks_exact(s.stride))
-                    .any(|(x,y)| x[..gaps]!=y[..gaps]))
+                || (s.stride != F32_VEC3_BYTES && !same_gaps(x,y,s.stride))
                 || !a.equal(&mut b,s.bytes.end..self.bin().len()) {return Err(changed());}
             return Ok(());
         }
@@ -136,6 +182,9 @@ impl<'a> Parsed<'a> {
 
     fn prepare<'p>(&mut self, mesh: usize, points: &'p [[f32;3]]) -> Result<Edits<'p>> {
         let spans = self.checked_spans(mesh)?;
+        // A whole-slice comparison can repeat the scan for a late edit.
+        // Use it only when other primitives can be skipped entirely.
+        let multiple = spans.len() > 1;
         let mut edits = Vec::new();
         let mut at = 0;
         for mut s in spans {
@@ -143,6 +192,12 @@ impl<'a> Parsed<'a> {
             let replacement = points.get(at..end).ok_or_else(|| ReadError::Malformed("wrong position count".into()))?;
             at = end;
             let bytes = self.bin().at(s.bytes.clone()).ok_or_else(|| ReadError::Malformed("split position view".into()))?;
+            if multiple && s.stride == F32_VEC3_BYTES && bytes == bytemuck::cast_slice::<_,u8>(replacement) {
+                if crate::geometry::nonfinite_xyz(replacement) {
+                    return Err(ReadError::Malformed("nonfinite positions".into()));
+                }
+                continue;
+            }
             let (mut first, mut last) = (s.count, 0);
             let mut low = [f32::INFINITY; 3];
             let mut high = [f32::NEG_INFINITY; 3];

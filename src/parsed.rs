@@ -25,11 +25,13 @@ pub struct Parsed<'a> {
 impl<'a> Parsed<'a> {
     /// Parse a GLB, check framing and buffer declarations, and borrow the original bytes.
     /// Use [Self::validated] to check geometry as well.
+    #[inline]
     pub fn of(data: &'a [u8]) -> Result<Parsed<'a>, ReadError> {
         Self::of_with_limits(data, crate::Limits::default())
     }
 
     /// Apply the padded JSON byte limit before parsing. Geometry readers retain the output budget.
+    #[inline]
     pub fn of_with_limits(data: &'a [u8], limits: crate::Limits) -> Result<Parsed<'a>, ReadError> {
         let (json, bin) = parts(data)?;
         limits.json(json)?;
@@ -188,6 +190,7 @@ pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
     Ok((decode(json, bin)?, bin))
 }
 
+#[inline]
 fn decode(json: &[u8], bin: &[u8]) -> Result<Value, ReadError> {
     let document: Value = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
     use crate::document::Buffer;

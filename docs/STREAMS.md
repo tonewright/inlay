@@ -1,6 +1,6 @@
 # Streaming geometry and animation
 
-**Inlay 0.11 · 2026-12-28.** Read geometry in blocks, reuse validated accessors and load selected animation tracks.
+**Inlay 0.12 · 2026-12-29.** Read geometry in blocks, reuse validated accessors and load selected animation tracks.
 
 ## Gather triangle corners
 
@@ -15,6 +15,31 @@ fn uvs(p: &inlay::triangles::Primitive<'_>) -> Result<Vec<[f32; 2]>, inlay::Read
     let ids = p.corner_vertices()?;
     let mut out = vec![[0.; 2]; ids.len()];
     uv.gather_floats(&ids, &mut out)?;
+    Ok(out)
+}
+```
+
+Use `gather_integers` for raw unsigned components. Use `gather_influences` to read
+JOINTS and WEIGHTS together. Supply one four-lane output row per requested index
+in each slice. The reader checks the layout, lengths, indices and scratch budgets
+before changing either slice. It preserves unused joint lanes and decodes normalized
+weights. Use `visit_influences` if you need every lane checked against a palette.
+
+## Visit complete faces
+
+Call `visit_triangles` on a primitive from `Parsed::triangles`. It returns the face
+count. Pass zero for local indices or the primitive’s base for concatenated positions.
+The visitor checks local indices in blocks and checks each offset before delivering the face. Discard partial results on failure,
+including a callback error or a vertex offset that exceeds `u32`.
+
+```rust
+fn faces(file: &inlay::Parsed<'_>, mesh: usize) -> Result<Vec<[u32;3]>, inlay::ReadError> {
+    let mut out = Vec::new();
+    for p in file.triangles(mesh)? {
+        let base = u32::try_from(p.base)
+            .map_err(|_| inlay::ReadError::Unsupported("vertex offset exceeds u32".into()))?;
+        p.visit_triangles(base, |face| { out.push(face); Ok(()) })?;
+    }
     Ok(out)
 }
 ```

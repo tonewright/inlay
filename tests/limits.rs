@@ -60,6 +60,9 @@ fn validation_charges_reused_rows_and_rechecks_after_mutation() {
     limited(13).validate_storage().unwrap();
     assert!(matches!(limited(12).validate_storage(), Err(ReadError::ValidationLimit { limit: 12 })));
     assert!(matches!(limited(18).validate(), Err(ReadError::ValidationLimit { limit: 18 })));
+    let mut empty = limited(0);
+    empty.document_mut()["accessors"] = json!([null,{"count":0}]);
+    assert!(matches!(empty.validate_storage(), Err(ReadError::Invalid {path,..}) if path=="/accessors/0/count"));
 }
 
 #[test]

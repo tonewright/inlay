@@ -105,8 +105,57 @@ fn local_reference_failure_keeps_both_destinations_unchanged() -> Result {
 }
 
 #[test]
+fn compare_every_byte_around_offset_positions() -> Result {
+    // All supported strides in four-byte units, including the 252-byte maximum.
+    for words in 3..=63 {
+        let stride = words * 4;
+        let offset = (words - 3) / 2 * 4;
+        // Exercise two batches of four gaps and three trailing gaps.
+        let count = 12;
+        let bytes = vec![0u8; count * stride];
+        let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bytes.len()}],
+            "bufferViews":[{"buffer":0,"byteLength":bytes.len(),"byteStride":stride}],
+            "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":count,"byteOffset":offset}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]});
+        let source = Parsed::built(Cow::Borrowed(&doc),vec![Piece::Bytes(Cow::Borrowed(&bytes))]);
+        let mut edited = bytes.clone();
+        for at in 0..bytes.len() {
+            edited[at] = 1;
+            let file = Parsed::built(Cow::Borrowed(&doc),vec![Piece::Bytes(Cow::Borrowed(&edited))]);
+            let xyz = (offset..offset + size_of::<[f32;3]>()).contains(&(at % stride));
+            assert_eq!(source.check_position_changes(&file,0).is_ok(),xyz,"stride {stride}, byte {at}");
+            edited[at] = 0;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_selected_position_bounds_may_change() -> Result {
+    let file=segmented(&[0,1,2],3,3);
+    let mut source=file.parsed();
+    let accessors=source.document_mut()["accessors"].as_array_mut().unwrap();
+    accessors.push(accessors[0].clone());
+    let bytes=source.to_bytes()?;
+    let mut edit=Parsed::of(&bytes)?;
+    edit.document_mut()["accessors"][1].as_object_mut().unwrap().remove("min");
+    source.check_position_changes(&edit,0)?;
+    edit.check_position_changes(&source,0)?;
+    for index in 0..3 {
+        let mut edit=Parsed::of(&bytes)?;
+        edit.document_mut()["accessors"][index]["name"]=json!("extra");
+        assert!(source.check_position_changes(&edit,0).is_err());
+        assert!(edit.check_position_changes(&source,0).is_err());
+    }
+    let mut edit=Parsed::of(&bytes)?;
+    edit.document_mut()["accessors"].as_array_mut().unwrap().pop();
+    assert!(source.check_position_changes(&edit,0).is_err());
+    Ok(())
+}
+
+#[test]
 fn stream_and_compare_with_different_segment_boundaries() -> Result {
-    for stride in [3,4,7,63] {
+    for stride in [3,4,7,8,63] {
         let f=segmented(&[0,1,2],3000,stride);
         let n=f.size()?;
         let original=f.parsed().to_bytes()?;
@@ -149,9 +198,33 @@ fn stream_and_compare_with_different_segment_boundaries() -> Result {
         let mut other=Parsed::of(&out)?;
         other.document_mut()["meshes"][0]["primitives"][0]["attributes"]["_ALIAS"]=json!(1);
         assert!(f.parsed().check_position_changes(&other,0).is_err());
-        let mut other=Parsed::of(&out)?;
-        other.document_mut()["accessors"][1]["name"]=json!("changed");
-        assert!(f.parsed().check_position_changes(&other,0).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn packed_comparison_preserves_signed_zero_and_checks_identical_nonfinite_values() -> Result {
+    let mut bin=Bin::default();
+    let mut primitives=vec![];
+    for _ in 0..2 {
+        let (part,mut mesh)=part(3,3);
+        bin.append_mesh(&mut mesh,part)?;
+        primitives.push(mesh["primitives"][0].take());
+    }
+    let file=bin.finish_glb(json!({"asset":{"version":"2.0"},"meshes":[{"primitives":primitives}]}))?;
+    let mut rows=file.parsed().positions(0)?;
+    let mut bytes=file.parsed().to_bytes()?;
+    rows[0][0] = -0.;
+    let changed=file.parsed().positions_to_bytes(0,&rows)?;
+    assert!(Parsed::of(&changed)?.positions(0)?[0][0].is_sign_negative());
+    let xyz=bytes.len()-file.parsed().bin().len();
+    for value in [f32::NAN,f32::INFINITY,f32::NEG_INFINITY] {
+        rows[0][0]=value;
+        bytes[xyz..xyz+4].copy_from_slice(&value.to_le_bytes());
+        let mut output=Vec::new();
+        let result=Parsed::of(&bytes)?.write_positions(0,&rows,&mut output);
+        assert!(matches!(result,Err(ReadError::Malformed(_))));
+        assert!(output.is_empty());
     }
     Ok(())
 }
