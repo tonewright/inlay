@@ -31,7 +31,17 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
 fn same_gaps(left: &[u8], right: &[u8], stride: usize) -> bool {
     fn fixed<const STEP: usize>(a: &[u8], b: &[u8]) -> bool {
         let n = STEP - F32_VEC3_BYTES;
-        a.as_chunks::<STEP>().0.iter().zip(b.as_chunks::<STEP>().0).all(|(x, y)| x[..n] == y[..n])
+        let a = a.as_chunks::<STEP>().0;
+        let b = b.as_chunks::<STEP>().0;
+        let same = |(x,y): (&[u8; STEP], &[u8; STEP])| x[..n] == y[..n];
+        // On MSVC, grouping wide gaps can turn each comparison into a memcmp call.
+        if n <= 16 || cfg!(target_env = "msvc") { return a.iter().zip(b).all(same); }
+
+        // Test four wider gaps per branch so their loads can overlap.
+        let (rows,tail) = a.as_chunks::<4>();
+        let (other,rest) = b.as_chunks::<4>();
+        rows.iter().zip(other).all(|(x,y)| (0..4).fold(true, |ok,i| ok & same((&x[i],&y[i]))))
+            && tail.iter().zip(rest).all(same)
     }
     // Skip the first XYZ. Each full step now starts with the gap before the next XYZ.
     let a = &left[F32_VEC3_BYTES..];

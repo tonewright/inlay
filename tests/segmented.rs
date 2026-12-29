@@ -110,10 +110,12 @@ fn compare_every_byte_around_offset_positions() -> Result {
     for words in 3..=63 {
         let stride = words * 4;
         let offset = (words - 3) / 2 * 4;
-        let bytes = vec![0u8; 3 * stride];
+        // Exercise two batches of four gaps and three trailing gaps.
+        let count = 12;
+        let bytes = vec![0u8; count * stride];
         let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":bytes.len()}],
             "bufferViews":[{"buffer":0,"byteLength":bytes.len(),"byteStride":stride}],
-            "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3,"byteOffset":offset}],
+            "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":count,"byteOffset":offset}],
             "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]});
         let source = Parsed::built(Cow::Borrowed(&doc),vec![Piece::Bytes(Cow::Borrowed(&bytes))]);
         let mut edited = bytes.clone();
