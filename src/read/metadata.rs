@@ -92,7 +92,7 @@ pub fn read_json<T: serde::de::DeserializeOwned>(mut reader: impl Read, max_json
     let len = json_prefix_len(&header, max_json_bytes)? - JSON_OFFSET;
     let mut json = vec![0; len];
     reader.read_exact(&mut json)?;
-    serde_json::from_slice(&json).map_err(|e| ReadError::Malformed(e.to_string()))
+    serde_json::from_slice(&json).map_err(crate::error::json_error)
 }
 
 impl Metadata {
@@ -115,7 +115,7 @@ impl Metadata {
     }
 
     fn decode(json: &[u8]) -> Result<Self, ReadError> {
-        let result: Self = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(e.to_string()))?;
+        let result: Self = serde_json::from_slice(json).map_err(crate::error::json_error)?;
         Self::checked(result)
     }
 
@@ -132,5 +132,5 @@ impl Metadata {
 pub fn prefix_json<'a, T: serde::Deserialize<'a>>(prefix: &'a [u8], max_json_bytes: usize) -> Result<T, ReadError> {
     let end = json_prefix_len(prefix, max_json_bytes)?;
     let bytes = prefix.get(JSON_OFFSET..end).ok_or_else(|| ReadError::Malformed("truncated GLB prefix".into()))?;
-    serde_json::from_slice(bytes).map_err(|e| ReadError::Malformed(e.to_string()))
+    serde_json::from_slice(bytes).map_err(crate::error::json_error)
 }

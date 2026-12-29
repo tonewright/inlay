@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Checked edits to existing skin storage.
-use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_MAT4_BYTES,
+use crate::model::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_MAT4_BYTES,
     JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, JOINT_CAPACITY};
 use serde_json::{Value, json};
 use crate::{Bin, InfluenceSet, Parsed, ReadError, Result, budget, invalid};
-use crate::{document::{byte_field, number}, layout::laid};
-use crate::lane::{Span, editable};
+use crate::{model::document::{byte_field, number}, model::layout::laid};
+use super::lane::{Span, editable};
 
 const IDENTITY: [f32; 16] = [1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.];
 
@@ -32,7 +32,7 @@ fn lane(file: &Parsed<'_>, index: &Value, n: usize, attribute: Attribute) -> Res
     let offset = byte_field(a, "byteOffset")?;
     let bin = file.bin().len();
     let (bytes, stride) = laid(file.document(), bin, view, offset, count, size)?;
-    if count != n || n == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
+    if count != n || n == 0 || !crate::model::layout::vertex_aligned(bytes.start, offset, stride) {
         return Err(invalid("/accessors", "wrong skin attribute count or alignment"));
     }
     let span = Span { accessor, view, bytes, stride, count };
@@ -151,7 +151,7 @@ impl Parsed<'_> {
             return Err(invalid("/nodes", "mesh instance uses another skin"));
         }
         let palette = self.skin_joints(skin)?.len();
-        let primitives = crate::document::array(&doc["meshes"][mesh],"primitives")?;
+        let primitives = crate::model::document::array(&doc["meshes"][mesh],"primitives")?;
         if primitives.is_empty() || matches!(selection,Selection::Mesh(sets,_) if sets.len()!=primitives.len()) {
             return Err(invalid("/meshes/primitives","expected one entry per primitive"));
         }
@@ -169,15 +169,15 @@ impl Parsed<'_> {
                 Selection::Mesh(all,_) => Some(all[primitive].as_ref()),
                 Selection::Inspect => None,
             };
-            let n = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
+            let n = self.accessor(crate::model::document::attribute_id(p, "POSITION")?)?.count();
             let attrs = &p["attributes"];
-            let pairs = crate::document::influence_sets_at(attrs, || format!("/meshes/{mesh}/primitives/{primitive}/attributes"))?;
+            let pairs = crate::model::document::influence_sets_at(attrs, || format!("/meshes/{mesh}/primitives/{primitive}/attributes"))?;
             if pairs == 0 || sets.is_some_and(|s| s.len() != pairs) {
                 return Err(invalid("/attributes","expected every JOINTS and WEIGHTS pair"));
             }
             if primitive==first && sets.is_some() { plan.patches.reserve_exact((last-first).max(pairs)); }
             if storage.is_none() && (last-first > 1 || pairs > 1) {
-                storage = Some(crate::lane::Exclusive::new(doc,self.bin().len())?);
+                storage = Some(super::lane::Exclusive::new(doc,self.bin().len())?);
             }
             let check = |span:&Span,width| match &storage {
                 Some(index) => index.check(span,width,"skin",doc),

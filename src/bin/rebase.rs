@@ -26,7 +26,7 @@ impl<'a> Bin<'a> {
             return Err(ReadError::Unsupported("copied buffer view extensions".into()));
         }
         for (id,a) in part.accessors().iter().enumerate() {
-            if crate::layout::extended(a) {
+            if crate::model::layout::extended(a) {
                 return Err(ReadError::Unsupported(format!("extended accessor {id}")));
             }
         }
@@ -65,8 +65,8 @@ pub(crate) fn shifts<'a>(mesh: &'a mut Value, base: usize, local: Option<usize>)
         }
         let mut record = |v: &'a mut Value, target: Option<usize>, name: Option<&str>| {
             let path = || match (target, name) {
-                (Some(t), Some(k)) => format!("/primitives/{i}/targets/{t}/{}", crate::document::pointer_token(k)),
-                (None, Some(k)) => format!("/primitives/{i}/attributes/{}", crate::document::pointer_token(k)),
+                (Some(t), Some(k)) => format!("/primitives/{i}/targets/{t}/{}", crate::model::document::pointer_token(k)),
+                (None, Some(k)) => format!("/primitives/{i}/attributes/{}", crate::model::document::pointer_token(k)),
                 _ => format!("/primitives/{i}/indices"),
             };
             let id = v.as_u64().ok_or_else(|| invalid(path(), "expected an unsigned accessor ID"))?;

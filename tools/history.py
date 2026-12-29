@@ -14,6 +14,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 baselines = {
+    "0.12": "330f14a77d6b1afff0405f419dbed238ffb3af9f",
     "0.11": "76eb03ea307b6ff77ed3daee456661ffcf11498d",
     "0.10": "18ebf9b81237df3d9b956f06615363d3c4f0f4fb",
     "0.9": "05f46b83b795e43fb2304b04c23da5db86e9c835",
@@ -109,7 +110,7 @@ edition = "2024"
 publish = false
 [features]
 recent = []
-default = { '["recent"]' if version in ("0.10","0.11") else '[]' }
+default = { '["recent"]' if version in ("0.10","0.11","0.12") else '[]' }
 [dependencies]
 inlay = {{path = "../../../..", default-features = false}}
 oldinlay = {{package = "inlay", path = "../{version}", default-features = false}}

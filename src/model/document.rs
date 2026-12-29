@@ -7,10 +7,14 @@ use serde_json::Value;
 use crate::{invalid, ReadError, Result};
 
 pub(crate) fn array<'a>(parent: &'a Value, key: &str) -> Result<&'a [Value]> {
+    array_at(parent, key, || format!("/{key}"))
+}
+
+pub(crate) fn array_at<'a>(parent: &'a Value, key: &str, path: impl FnOnce() -> String) -> Result<&'a [Value]> {
     match parent.get(key) {
         None => Ok(&[]),
         Some(Value::Array(a)) => Ok(a),
-        _ => Err(invalid(format!("/{key}"), "expected an array")),
+        _ => Err(invalid(path(), "expected an array")),
     }
 }
 
@@ -20,7 +24,7 @@ pub(crate) fn index(v: &Value, size: usize, path: impl ToString) -> Result<usize
 }
 
 pub(crate) fn number(v: &Value, what: &str) -> Result<usize> {
-    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} is not a number")))
+    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} must be a nonnegative integer")))
 }
 
 pub(crate) fn byte_field(value: &Value, key: &str) -> Result<usize> {

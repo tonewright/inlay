@@ -30,7 +30,8 @@ fn shared_clock_tangents_and_bounded_selection() {
     let mut selected=model.samplers(0,40).unwrap();
     selected.load_clock(0).unwrap();
     assert_eq!(selected.times(0).unwrap(),[0.,2.]);
-    assert!(selected.track(0,Property::Translation).is_err());
+    assert_eq!(selected.track(0, Property::Translation).err().unwrap().to_string(),
+        "/samplers/0/output: output has not been loaded");
     selected.load(1).unwrap();
     assert_eq!(selected.remaining(),0);
     assert!(selected.load(0).is_err());
@@ -59,13 +60,16 @@ fn shared_clock_tangents_and_bounded_selection() {
 #[test]
 fn errors_are_atomic_and_legacy_clocks_are_explicit() {
     let mut b=Bin::default();
-    let weights=Channel {node:0,property:Property::Weights(2),interpolation:Interpolation::Linear,values:&[1.,0.,0.,1.]};
+    let weights=|| Channel {node:0,property:Property::Weights(2),interpolation:Interpolation::Linear,values:&[1.,0.,0.,1.]};
     for clock in [[0.,0.],[-1.,2.],[0.,f32::NAN]] {
-        assert!(b.animation("w",&clock,std::slice::from_ref(&weights)).is_err());
+        assert!(b.animation("w",&clock,&[weights()]).is_err());
     }
-    assert!(b.animation("w",&[0.],std::slice::from_ref(&weights)).is_err());
+    assert_eq!(b.animation("w", &[0.], &[weights()]).unwrap_err().to_string(),
+        "/samplers/0/output: value count does not match the key layout");
+    assert_eq!(b.animation("w", &[0.,1.], &[weights(), weights()]).unwrap_err().to_string(),
+        "/channels/1/target: duplicate node and path");
     assert_eq!(b.byte_length(),0);
-    let clip=b.animation("w",&[0.,1.],&[weights]).unwrap();
+    let clip=b.animation("w",&[0.,1.],&[weights()]).unwrap();
     let (doc,bin)=b.finish(json!({"asset":{"version":"2.0"},"animations":[clip]})).unwrap();
     let mut bytes=bin.pieces().flatten().copied().collect::<Vec<_>>();
     bytes[..4].copy_from_slice(&2f32.to_le_bytes());
@@ -81,6 +85,14 @@ fn errors_are_atomic_and_legacy_clocks_are_explicit() {
     let mut s=p.samplers(0,24).unwrap();
     s.load(0).unwrap();
     assert!(s.track(0,Property::Weights(2)).is_err());
+    bytes[..4].copy_from_slice(&(-1f32).to_le_bytes());
+    let glb=inlay::glb::Frame::new(&doc.to_string(),&bytes).unwrap().to_vec();
+    let p=Parsed::of(&glb).unwrap();
+    let mut s=p.samplers(0,24).unwrap();
+    s.load(0).unwrap();
+    let track=s.track(0,Property::Weights(2)).unwrap();
+    assert_eq!(track.key(0).unwrap().value,[1.,0.]);
+    assert!(track.key_at(0.).err().unwrap().to_string().contains("nonnegative"));
     assert!(Bin::default().finish(doc).is_err());
 }
 

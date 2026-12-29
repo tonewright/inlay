@@ -58,14 +58,14 @@ The morph test alternates seven individual and batch runs on the same prepared i
 after verifying exact GLB equality. Times exclude initial parsing and final serialization.
 The skin table compares individual replacements, a mutable batch and direct output. It includes
 parsing and writing for each edit path. The preflight column starts from a parsed model.
-Run `python tools/history.py --baseline 0.11 --runs 6 --report target/paired.md` for paired version measurements.
+Run `python tools/history.py --baseline 0.12 --runs 6 --report target/paired.md` for paired version measurements.
 The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
 separately to measure peak heap.
 
 ### Isolate parsing and edit costs
 
 Run `python tools/edits.py --runs 6` from a checkout with full history. The default
-pair is 0.11.0 and committed `HEAD`. Use `--baseline` and `--candidate` to choose two
+pair is 0.12.0 and committed `HEAD`. Use `--baseline` and `--candidate` to choose two
 trusted, compatible Git revisions. The harness and fixtures come from your working tree.
 The libraries and lockfiles come from those commits. Uncommitted library edits are excluded.
 
@@ -149,7 +149,7 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9, 0.10 and 0.11.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9, 0.10, 0.11 and 0.12.0.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same
@@ -167,4 +167,4 @@ median of the paired percentage changes. It computes the changes and slower-run 
 before rounding timings for display. The median change can differ from the percentage
 change between medians. A separate instrumented build measures allocation counts
 and peak live bytes. A dash means the harness only measured latency. CI posts four
-paired runs against 0.11 and archives one diagnostic run per historical version.
+paired runs against 0.12.0 and archives one diagnostic run per historical version.

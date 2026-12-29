@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Ordered scene facts. No coordinate conversion, evaluation, welding or renaming.
-use crate::format::mode;
+use crate::model::format::mode;
 use serde_json::Value;
 use crate::{Parsed, Result, invalid, budget};
 
@@ -111,7 +111,7 @@ pub(crate) fn transform(n: &Value, path: &str) -> Result<Transform> {
     }
 }
 
-use crate::document::{array, index};
+use crate::model::document::{array, index};
 
 pub(crate) fn primitive_mode(p: &Value) -> Result<u32> {
     let Some(value) = p.get("mode") else { return Ok(mode::TRIANGLES as u32) };
@@ -222,7 +222,7 @@ impl Parsed<'_> {
     /// No normal renormalization, coordinate conversion or UV flipping is performed.
     pub fn attribute_f32<const N: usize>(&self, mesh: usize, primitive: usize, name: &str) -> Result<Vec<[f32; N]>> {
         let a = self.attribute(mesh, primitive, name)?;
-        let path = || format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}", crate::document::pointer_token(name));
+        let path = || format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}", crate::model::document::pointer_token(name));
         if a.width() != N { return Err(invalid(path(), "unexpected attribute width")); }
         budget(a.count(), N*4, self.limits().decoded_bytes)?;
         let mut out = vec![[0.; N]; a.count()];

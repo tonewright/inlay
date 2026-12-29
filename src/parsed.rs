@@ -3,7 +3,7 @@
 
 //! Read a GLB from bytes or from a document and its binary segments.
 
-use crate::format::FLOAT;
+use crate::model::format::FLOAT;
 use crate::glb::parts;
 use std::borrow::Cow;
 
@@ -130,7 +130,7 @@ impl<'a> Parsed<'a> {
 
     pub(crate) fn json_text(&self) -> Result<Cow<'_, str>, ReadError> {
         match self.original_json {
-            Some(original) => std::str::from_utf8(original).map(Cow::Borrowed).map_err(|e| ReadError::Malformed(e.to_string())),
+            Some(original) => std::str::from_utf8(original).map(Cow::Borrowed).map_err(crate::error::json_error),
             None => Ok(Cow::Owned(self.document.to_string())),
         }
     }
@@ -158,7 +158,7 @@ impl<'a> Parsed<'a> {
     /// Access a named attribute, including custom semantics, without converting its data.
     pub fn attribute(&self, mesh: usize, primitive: usize, semantic: &str) -> Result<Accessor<'_>, ReadError> {
         let p = &self.document["meshes"][mesh]["primitives"][primitive];
-        self.accessor(crate::document::attribute_id(p, semantic)?)
+        self.accessor(crate::model::document::attribute_id(p, semantic)?)
     }
 
     /// Ordered vertex identifiers from unsigned scalars or the first lane of float attributes.
@@ -192,14 +192,14 @@ pub fn chunks(data: &[u8]) -> Result<(Value, &[u8]), ReadError> {
 
 #[inline]
 fn decode(json: &[u8], bin: &[u8]) -> Result<Value, ReadError> {
-    let document: Value = serde_json::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
-    use crate::document::Buffer;
+    let document: Value = serde_json::from_slice(json).map_err(crate::error::json_error)?;
+    use crate::model::document::Buffer;
     let buffer = match document.get("buffers") {
         None => Buffer::Absent,
         Some(Value::Array(b)) if b.len() == 1 && b[0].get("uri").is_none() =>
             Buffer::Embedded(b[0]["byteLength"].as_u64()),
         _ => Buffer::Unsupported,
     };
-    crate::document::check_header(document["asset"]["version"].as_str(), buffer, bin.len())?;
+    crate::model::document::check_header(document["asset"]["version"].as_str(), buffer, bin.len())?;
     Ok(document)
 }

@@ -3,9 +3,10 @@
 
 //! Batch edits of stored float rows. The caller owns transforms and updates to JSON bounds.
 
-use crate::{format::FLOAT, lane::View};
+use crate::model::format::FLOAT;
+use super::lane::View;
 use serde_json::Value;
-use crate::{Accessor, ReadError, Result, invalid, layout::laid, document::{array, byte_field, number}};
+use crate::{Accessor, ReadError, Result, invalid, model::layout::laid, model::document::{array, byte_field, number}};
 
 /// One checked batch over an immutable document. Its storage index lives only as long as the batch.
 pub struct RowEditor<'a> {
@@ -36,7 +37,7 @@ pub fn edit_rows(doc: &Value, source: &[u8], capacity: usize,
             return Err(ReadError::Unsupported("editing extended geometry".into()));
         }
     }
-    let views = crate::lane::Storage::new(doc, source.len())?.views;
+    let views = super::lane::Storage::new(doc, source.len())?.views;
     let accessors = array(doc, "accessors")?;
     let mut roles = vec![None; accessors.len()];
     let mut conflicts = vec![false; accessors.len()];
@@ -72,10 +73,10 @@ impl RowEditor<'_> {
                 for j in view.rows() {
                     if j == id { continue; }
                     let b = &doc["accessors"][j];
-                    let width = crate::layout::element_size(b)?;
+                    let width = crate::model::layout::element_size(b)?;
                     let (other,step)=range(b,width)?;
                     if other.end<=r.start || r.end<=other.start {continue;}
-                    if step!=stride || !crate::lane::disjoint_lanes(a,size,b,width,stride)? { return Err(bad()); }
+                    if step!=stride || !super::lane::disjoint_lanes(a,size,b,width,stride)? { return Err(bad()); }
                 }
             }
         }
@@ -96,7 +97,7 @@ impl RowEditor<'_> {
         let acc = Accessor::of(self.doc, self.source, id)?;
         let a = &self.doc["accessors"][id];
         if acc.component_type()!=FLOAT || acc.normalized() { return Err(invalid("/accessors","expected float32")); }
-        crate::layout::validate_layout(self.doc,a,"/accessors")?;
+        crate::model::layout::validate_layout(self.doc,a,"/accessors")?;
         let mut visit = |field:&Value, n| -> Result<()> {
             let (r,stride) = laid(self.doc, self.bytes.len(), number(&field["bufferView"],"bufferView")?,
                 byte_field(field,"byteOffset")?,n,N*4)?;
@@ -119,13 +120,13 @@ impl RowEditor<'_> {
     /// Sparse and implicit indices require rebuilding and are refused.
     pub fn reverse_triangles(&mut self, id:usize, vertices:usize) -> Result<()> {
         let acc = Accessor::of(self.doc, self.source, id)?;
-        let size = crate::layout::size_of(acc.component_type())?;
+        let size = crate::model::layout::size_of(acc.component_type())?;
         self.check(id, "SCALAR", size)?;
-        crate::layout::validate_layout(self.doc,&self.doc["accessors"][id],"/accessors")?;
+        crate::model::layout::validate_layout(self.doc,&self.doc["accessors"][id],"/accessors")?;
         if acc.is_sparse() || !acc.has_base() || acc.stride()!=size || !acc.count().is_multiple_of(3) {
             return Err(ReadError::Unsupported("expected packed dense triangle indices".into()));
         }
-        crate::geometry::indices(&acc,vertices,"/indices",None)?;
+        crate::read::geometry::indices(&acc,vertices,"/indices",None)?;
         let a = &self.doc["accessors"][id];
         let (r,_) = laid(self.doc,self.bytes.len(),number(&a["bufferView"],"bufferView")?,
             byte_field(a,"byteOffset")?,acc.count(),size)?;

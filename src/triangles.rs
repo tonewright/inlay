@@ -6,10 +6,10 @@
 //! Each primitive has its own vertex indices. Add [Primitive::base] to a local
 //! index to address the concatenated mesh positions.
 
-use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, mode};
+use crate::model::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, mode};
 use serde_json::Value;
 
-use crate::{Accessor, Chunk, ReadError, Limits, Parsed, document::number};
+use crate::{Accessor, Chunk, ReadError, Limits, Parsed, model::document::number};
 
 /// A triangle primitive with resolved positions, indices and position morphs.
 pub struct Primitive<'a> {
@@ -51,7 +51,7 @@ fn malformed(why: &str) -> ReadError {
 impl<'a> Primitive<'a> {
     fn of(document: &'a Value, bin: Chunk<'a>, primitive: &'a Value, base: usize, limits: Limits, unordered: bool) -> Result<Primitive<'a>, ReadError> {
         if primitive.get("mode").is_some_and(|v| v != mode::TRIANGLES) {
-            return Err(ReadError::Unsupported("a primitive that is not triangles".into()));
+            return Err(ReadError::Unsupported("expected TRIANGLES primitive mode".into()));
         }
         let attributes = &primitive["attributes"];
         let check = |fields: &Value| {
@@ -74,13 +74,13 @@ impl<'a> Primitive<'a> {
         });
         let indices = if empty { None } else { primitive.get("indices").map(accessor).transpose()? };
         if indices.as_ref().is_some_and(|i| !i.integral() || i.normalized() || i.width() != 1) {
-            return Err(malformed("indices that are not unsigned integers"));
+            return Err(malformed("expected unsigned integer indices"));
         }
         let corners = if empty { 0 } else { indices.as_ref().map_or(count, Accessor::count) };
         if !corners.is_multiple_of(3) {
-            return Err(malformed("indices that are not whole triangles"));
+            return Err(malformed("triangle corner count must be a multiple of 3"));
         }
-        let entries = crate::document::array(primitive, "targets")?;
+        let entries = crate::model::document::array(primitive, "targets")?;
         let mut targets = Vec::with_capacity(entries.len());
         for (k, target) in entries.iter().enumerate() {
             check(target)?;
@@ -109,7 +109,7 @@ impl<'a> Primitive<'a> {
 
     /// Count consecutive skin pairs. See [crate::influence_set_count] for naming rules.
     pub fn influence_set_count(&self) -> Result<usize, ReadError> {
-        crate::document::influence_sets_at(self.attributes, || "/attributes".into())
+        crate::model::document::influence_sets_at(self.attributes, || "/attributes".into())
     }
 
     /// Read up to `most` numbered sets, starting at zero. Stop at the first missing set.
@@ -172,7 +172,7 @@ impl<'a> Primitive<'a> {
         self.check_counts()?;
         let overflow = || crate::invalid("/indices","rebased vertex exceeds u32");
         if let Some(a) = &self.indices {
-            crate::geometry::read_index_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"/indices", |ids| {
+            crate::read::geometry::read_index_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"/indices", |ids| {
                 for &[x,y,z] in ids.as_chunks::<3>().0 {
                     if x.max(y).max(z) > u32::MAX-base { return Err(overflow()); }
                     visit([base+x,base+y,base+z])?;
@@ -192,7 +192,7 @@ impl<'a> Primitive<'a> {
         self.check_counts()?;
         let mut out = Vec::new();
         if let Some(a) = &self.indices {
-            crate::geometry::indices(a, self.count, "/indices", Some(&mut out))?;
+            crate::read::geometry::indices(a, self.count, "/indices", Some(&mut out))?;
         } else {
             crate::budget(self.corners, 4, self.position.decode_limit())?;
             out.extend(0..u32::try_from(self.corners).map_err(|_| malformed("too many vertices"))?);
@@ -222,7 +222,7 @@ impl Parsed<'_> {
 }
 
 fn resolve<'a>(document: &'a Value, bin: Chunk<'a>, mesh: &'a Value, limits: Limits, unordered: bool) -> Result<Vec<Primitive<'a>>, ReadError> {
-    let entries = crate::document::array(mesh, "primitives")?;
+    let entries = crate::model::document::array(mesh, "primitives")?;
     if entries.is_empty() { return Err(malformed("missing mesh primitives")); }
     let mut base = 0;
     let mut out = Vec::with_capacity(entries.len());

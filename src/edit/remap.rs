@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, invalid, document::{array, index}};
+use crate::{Parsed, ReadError, invalid, model::document::{array, index}};
 
 /// Ordered selection of existing named slots for one mesh.
 pub struct MorphRemap<'a> {
@@ -15,10 +15,10 @@ pub struct MorphRemap<'a> {
     pub keep: &'a [(usize, &'a str)],
 }
 
-fn check_weights(item: &Value, count: usize, reorder: bool) -> Result<(), ReadError> {
+fn check_weights(item: &Value, count: usize, reorder: bool, path: impl ToString) -> Result<(), ReadError> {
     if let Some(weights) = item.get("weights") && !weights.as_array().is_some_and(|w|
         w.len() == count && w.iter().all(|v| v.as_f64().is_some_and(|x| (x as f32).is_finite()))) {
-        return Err(invalid("/weights", "invalid mesh or instance weights"));
+        return Err(invalid(path.to_string(), "invalid mesh or instance weights"));
     }
     if reorder && item.get("extensions").is_some() {
         return Err(ReadError::Unsupported("extended mesh or instance".into()));
@@ -99,7 +99,7 @@ impl Parsed<'_> {
                     }
                 }
             }
-            check_weights(m, old.len(), reorder)?;
+            check_weights(m, old.len(), reorder, format_args!("/meshes/{mesh}/weights"))?;
             if reorder && array(m, "primitives")?.iter().any(|p| p.get("extensions").is_some()) {
                 return Err(ReadError::Unsupported("extended primitive".into()));
             }
@@ -111,13 +111,13 @@ impl Parsed<'_> {
         let mut overrides = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             let Some(id) = node.get("mesh") else { continue };
-            if let Some(SlotPlan { count, reorder, keep }) = plans[index(id, plans.len(), "/nodes/mesh")?] {
-                check_weights(node, count, reorder)?;
+            if let Some(SlotPlan { count, reorder, keep }) = plans[index(id, plans.len(), format_args!("/nodes/{i}/mesh"))?] {
+                check_weights(node, count, reorder, format_args!("/nodes/{i}/weights"))?;
                 if reorder && node.get("weights").is_some() { overrides.push((i, keep)); }
             }
         }
         if structural {
-            crate::lane::editable(doc, None)?;
+            super::lane::editable(doc, None)?;
             Tracks::plan(self, &plans, policy)?.commit(self)?;
         }
         if !changed { return Ok(()); }
@@ -199,10 +199,11 @@ impl Tracks {
         let doc = file.document();
         let nodes = array(doc, "nodes")?;
         let mut animations = Vec::new();
-        let mut checks = crate::animation::AnimationChecks::new(file.limits().validation_elements);
+        let mut checks = crate::read::AnimationChecks::new(file.limits().validation_elements);
         let mut outputs = Outputs::default();
         for (i,animation) in array(doc,"animations")?.iter().enumerate() {
-            let channels = array(animation,"channels")?;
+            let clip = crate::model::Clip::new(i, animation);
+            let channels = clip.channels()?;
             let mut selected = Vec::new();
             for (j,channel) in channels.iter().enumerate() {
                 let target = &channel["target"];
@@ -210,8 +211,8 @@ impl Tracks {
                     return Err(ReadError::Unsupported("extended animation target".into()));
                 }
                 if target["path"]!="weights" { continue; }
-                let node = index(&target["node"],nodes.len(),"/animations/channels/target/node")?;
-                let mesh = index(&nodes[node]["mesh"],plans.len(),"/nodes/mesh")?;
+                let node = clip.node(j, target, nodes.len())?;
+                let mesh = index(&nodes[node]["mesh"], plans.len(), format_args!("/nodes/{node}/mesh"))?;
                 if let Some(plan) = plans[mesh].filter(|p| p.reorder) {
                     if matches!(policy, AnimationPolicy::Reject) { return Err(ReadError::Unsupported("animated morph target".into())); }
                     selected.push((j, mesh, plan));
@@ -223,7 +224,7 @@ impl Tracks {
             let mut changes = BTreeMap::new();
             let mut removed = HashSet::new();
             // Only reuse a sampler slot when no untouched channel still needs it.
-            let mut uses = vec![0; array(animation,"samplers")?.len()];
+            let mut uses = vec![0; clip.samplers()?.len()];
             for c in &checked { uses[c.sampler]+=1; }
             for &(j, _, _) in &selected { uses[checked[j].sampler]-=1; }
             for (j, mesh, plan) in selected {
@@ -231,7 +232,7 @@ impl Tracks {
                 let sampler = channel.sampler;
                 let source = &animation["samplers"][sampler];
                 if [animation,&channels[j],source].iter().any(|v| v.get("extensions").is_some())
-                    || [channel.input,channel.output].iter().any(|&id| crate::layout::extended(&doc["accessors"][id])) {
+                    || [channel.input,channel.output].iter().any(|&id| crate::model::layout::extended(&doc["accessors"][id])) {
                     return Err(ReadError::Unsupported("extended weight track".into()));
                 }
                 if plan.keep.is_empty() {

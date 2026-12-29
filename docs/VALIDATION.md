@@ -60,9 +60,11 @@ Use `inlay::bounds` on each primitive to verify exact extrema. Validation can al
 
 ## Handle errors
 
+Format `{error}` for display. It escapes control characters and keeps the original pointer intact. Match variants for control flow.
+
 | Error | Caller action |
 | --- | --- |
-| `Invalid { path, reason }` | Display the affected field or index and the failed constraint. |
+| `Invalid { path, reason }` | Use the pointer and constraint. Sampler paths start at the selected animation in `Samplers`. Accessor paths and errors from `Parsed` animation methods start at the document root. |
 | `Malformed` | Inspect framing and required fields. |
 | `Unsupported` | Choose another representation or keep the source read-only. |
 | `Limit` | Use a smaller range or an explicit output budget where available. |
@@ -176,8 +178,6 @@ For morphs use `append_sparse_morph` with unique ascending IDs and finite nonzer
 Omitted deltas contribute positive zero to bounds. Use `append_position_rows` for signed zeros.
 
 ## Upgrading from 0.4
-
-Update builder calls and error handling when upgrading from 0.4.
 
 | Before | In 0.5 |
 | --- | --- |

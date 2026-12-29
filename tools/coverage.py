@@ -45,14 +45,21 @@ with tempfile.TemporaryDirectory(dir=target) as run:
     subprocess.run([llvm("llvm-profdata"), "merge", "-sparse", *Path(run).glob("*.profraw"),
                     "-o", profile], check=True)
 
-files = sorted(p for p in (root / "src").glob("*.rs") if not p.name.endswith("_tests.rs"))
+files = sorted(p for p in (root / "src").rglob("*.rs") if p.name != "tests.rs" and not p.name.endswith("_tests.rs"))
 args = [*objects, "-instr-profile=" + str(profile), *files]
 print(output(llvm("llvm-cov"), "report", *args))
 report = json.loads(output(llvm("llvm-cov"), "export", "-summary-only", *args))["data"][0]
 (target / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-lines = {Path(f["filename"]).name: f["summary"]["lines"]["percent"] for f in report["files"]}
+
+
+def source_path(filename):
+    path = Path(filename)
+    return (path.relative_to(root) if path.is_absolute() else path).as_posix()
+
+
+lines = {source_path(f["filename"]): f["summary"]["lines"]["percent"] for f in report["files"]}
 lines["total"] = report["totals"]["lines"]["percent"]
-for key, floor in {"bin.rs": 95, "total": 88}.items():
+for key, floor in {"src/bin/mod.rs": 95, "total": 88}.items():
     if lines[key] < floor:
         raise SystemExit(f"{key} line coverage {lines[key]:.2f}% is below {floor}%")
 
@@ -60,15 +67,21 @@ lcov = output(llvm("llvm-cov"), "export", "-format=lcov", *args)
 (target / "lines.lcov").write_text(lcov + "\n", encoding="utf-8")
 if base := os.getenv("COVERAGE_BASE"):
     changed = {}
-    for path in files:
-        diff = output("git", "diff", "--no-color", "--unified=0", base, "--", path)
-        ranges = re.findall(r"^@@ .*? \+(\d+)(?:,(\d+))? @@", diff, re.M)
-        changed[path.name] = {i for start, count in ranges
-                              for i in range(int(start), int(start) + int(count or 1))}
+    diff = output("git", "diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+                  "--find-renames", "--unified=0", base, "--", "src")
+    filename = None
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            filename = None
+        elif line.startswith("+++ b/"):
+            filename = line.removeprefix("+++ b/")
+        elif filename and (match := re.match(r"^@@ .*? \+(\d+)(?:,(\d+))? @@", line)):
+            start, count = match.groups()
+            changed.setdefault(filename, set()).update(range(int(start), int(start) + int(count or 1)))
     hits = {}
     for line in lcov.splitlines():
         if line.startswith("SF:"):
-            filename = Path(line[3:]).name
+            filename = source_path(line[3:])
         elif line.startswith("DA:"):
             number, count = map(int, line[3:].split(",")[:2])
             if number in changed.get(filename, ()):

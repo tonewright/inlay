@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 mod sample;
 
 fn named() -> Parsed<'static> {
-    let mut p = sample::build(Some([0.,1.,2.]));
+    let mut p = sample::build(Some([0.,1.,2.])).unwrap();
     let a = [(0,[1.,0.,0.])];
     let b = [(2,[0.,-1.,0.])];
     let inputs = [("a",0.5,&a[..]), ("empty",0.,&[]), ("b",-0.5,&b[..])];
@@ -22,7 +22,7 @@ fn named() -> Parsed<'static> {
 #[test]
 fn batches_match_individual_writes_including_signed_zero_and_padding() {
     let mut p = named();
-    let mut q = sample::build(Some([0.,1.,2.]));
+    let mut q = sample::build(Some([0.,1.,2.])).unwrap();
     for (name, weight, row) in [("a",0.5,(0,[1.,0.,0.])), ("b",-0.5,(2,[0.,-1.,0.]))] {
         q.append_sparse_morph(0,name,weight,&[row],MorphIndices::Compact).unwrap();
     }
@@ -97,11 +97,17 @@ fn reject_ambiguous_or_animated_remaps_before_changing_any_mesh() {
         assert!(p.remap_morph_targets(&[MorphRemap { mesh:0,keep:&keep }]).is_err());
     }
     let edits = [MorphRemap { mesh:1, keep:&[] }, MorphRemap { mesh:0,keep:&[(1,"b")] }];
-    for (path, bad) in [("/nodes/1/weights",json!([0])),("/meshes/0/primitives/1/targets",json!([]))] {
+    for (path, bad, expected) in [
+        ("/nodes/1/weights", json!([0]), "/nodes/1/weights"),
+        ("/meshes/0/primitives/1/targets", json!([]), "/meshes/0/extras/targetNames"),
+        ("/nodes/1/mesh", json!(99), "/nodes/1/mesh"),
+        ("/meshes/0/weights", json!([]), "/meshes/0/weights"),
+    ] {
         let mut malformed = instances();
         *malformed.document_mut().pointer_mut(path).unwrap() = bad;
         let before = malformed.to_bytes().unwrap();
-        assert!(malformed.remap_morph_targets(&edits).is_err());
+        let error = malformed.remap_morph_targets(&edits).unwrap_err();
+        assert!(matches!(&error, ReadError::Invalid { path, .. } if path == expected), "{error}");
         assert_eq!(malformed.to_bytes().unwrap(),before);
     }
     p.document_mut()["animations"] = json!([{"channels":[{"target":{"node":1,"path":"weights"}}]}]);

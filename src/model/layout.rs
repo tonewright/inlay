@@ -6,9 +6,8 @@
 use std::ops::Range;
 use serde::{Deserialize, Deserializer, de::{Visitor, MapAccess, value::MapAccessDeserializer}};
 use serde_json::Value;
-use crate::{ReadError, Result};
-
-use crate::{invalid, document::{number, byte_field}};
+use crate::{ReadError, Result, invalid};
+use super::document::{number, byte_field};
 
 // Absent optional fields use their defaults. Explicit null is invalid for these numeric records.
 pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<T>, D::Error> {
@@ -84,7 +83,7 @@ pub(crate) fn declared(doc:&Value, room:usize) -> Result<usize> {
 
 impl View {
     fn at(entries:&Value, index:usize) -> Result<Self> {
-        Self::parse(entries.get(index).ok_or_else(|| ReadError::Malformed(format!("buffer view {index}")))?)
+        Self::parse(entries.get(index).ok_or_else(|| ReadError::Malformed(format!("missing bufferViews[{index}]")))?)
     }
 
     fn parse(v:&Value) -> Result<Self> {
@@ -102,8 +101,9 @@ impl View {
     }
 }
 
+const MAX_BYTE_STRIDE: usize = 252;
+
 pub(crate) fn valid_stride(bytes: usize) -> bool {
-    const MAX_BYTE_STRIDE: usize = 252;
     (4..=MAX_BYTE_STRIDE).contains(&bytes) && bytes.is_multiple_of(4)
 }
 
@@ -115,10 +115,10 @@ impl View {
         let start = self.byte_offset;
         let size = self.byte_length;
         if self.byte_stride.is_some_and(|s| !valid_stride(s)) {
-            return Err(ReadError::Malformed("invalid byte stride".into()));
+            return Err(ReadError::Malformed(format!("byteStride must be a multiple of 4 from 4 to {MAX_BYTE_STRIDE}")));
         }
         if start.checked_add(size).is_none_or(|end| end > declared) || offset.checked_add(length).is_none_or(|end| end > size) {
-            return Err(ReadError::Malformed(format!("buffer view {view} runs past its data")));
+            return Err(ReadError::Malformed(format!("bufferViews[{view}] exceeds the available bytes")));
         }
         Ok((start + offset..start + offset + length, self.byte_stride.unwrap_or(0)))
     }
@@ -133,12 +133,12 @@ pub(crate) fn laid(doc: &impl Views, bin: usize, view: usize, offset: usize, cou
     let (layout, declared) = doc.layout(view, bin)?;
     let stride = layout.byte_stride.unwrap_or(element);
     if stride < element {
-        return Err(ReadError::Malformed("stride shorter than element".into()));
+        return Err(ReadError::Malformed(format!("byteStride {stride} is smaller than the {element}-byte element")));
     }
     let length = match count {
         0 => Some(0),
         n => stride.checked_mul(n - 1).and_then(|l| l.checked_add(element)),
-    }.ok_or_else(|| ReadError::Malformed(format!("buffer view {view} runs past its data")))?;
+    }.ok_or_else(|| ReadError::Malformed(format!("bufferViews[{view}] exceeds the available bytes")))?;
     Ok((layout.range(view, declared, offset, length)?.0, stride))
 }
 
@@ -193,7 +193,8 @@ fn width<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<usize, D::Error
         type Value = usize;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("an accessor type") }
         fn visit_str<E: serde::de::Error>(self, kind: &str) -> std::result::Result<usize, E> {
-            width_of(kind).map_err(E::custom)
+            crate::Dimensions::parse(kind).map(crate::Dimensions::width)
+                .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(kind), &self))
         }
     }
     d.deserialize_str(Width)

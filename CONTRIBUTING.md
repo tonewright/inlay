@@ -45,7 +45,7 @@ The [workflow](.github/workflows/check.yml) also runs this check on a schedule. 
 ## Extended verification
 
 1. Install the matching LLVM tools with `rustup component add llvm-tools-preview`.
-2. Run `python tools/coverage.py` with Python 3.10 or later. It checks at least 88% line coverage overall and 95% in `bin.rs` across unit and integration tests. See `target/coverage/summary.json`. Separate test files and doctests are excluded.
+2. Run `python tools/coverage.py` with Python 3.10 or later. It checks at least 88% line coverage overall and 95% in `src/bin/mod.rs` across unit and integration tests. See `target/coverage/summary.json`. Separate test files and doctests are excluded.
 3. Install the pinned validator with `npm ci --ignore-scripts --prefix .github/validator` using Node 22.
 4. Generate the example files with `cargo run --locked --example triangle -- target/validator`.
 5. Run `node .github/validator/check.cjs target/validator`. Expect three files with zero warnings and errors.

@@ -63,8 +63,12 @@ fn stream(bytes: &[u8], destination: impl Write) -> Result<(), ReadError> {
     Ok(())
 }
 
-fn main() -> Result<(), ReadError> {
-    let bytes = sample::build(Some([7., 42., 7.])).to_bytes()?;
+fn main() -> std::process::ExitCode {
+    sample::report("workflows", run())
+}
+
+fn run() -> Result<(), ReadError> {
+    let bytes = sample::build(Some([7., 42., 7.]))?.to_bytes()?;
     read_mesh(&bytes)?;
     read_custom_attribute(&bytes)?;
     edit_positions(&bytes)?;

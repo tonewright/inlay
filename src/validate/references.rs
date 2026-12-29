@@ -4,8 +4,8 @@
 //! Cross-table and typed field checks for embedded core assets.
 
 use crate::bin::{ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER};
-use crate::format::FLOAT;
-use crate::{Parsed, ReadError, Result, invalid, document::{array,index}};
+use crate::model::format::FLOAT;
+use crate::{Parsed, ReadError, Result, invalid, model::document::{array,index}};
 use serde_json::Value;
 
 fn object(v:&Value) -> Result<()> {
@@ -155,7 +155,7 @@ impl Parsed<'_> {
                 object(p)?;
                 link(d,p,"indices","accessors")?;
                 link(d,p,"material","materials")?;
-                crate::scene::primitive_mode(p)?;
+                crate::read::scene::primitive_mode(p)?;
                 let pos=index(&p["attributes"]["POSITION"],accessors.len(),"/attributes/POSITION")?;
                 if accessors[pos]["type"] != "VEC3" || accessors[pos]["componentType"] != FLOAT {
                     return Err(invalid("/accessors", "expected float32 VEC3 positions"));
@@ -177,7 +177,7 @@ impl Parsed<'_> {
                 }
             }
         }
-        let mut checks = crate::animation::AnimationChecks::new(self.limits().validation_elements);
+        let mut checks = crate::read::AnimationChecks::new(self.limits().validation_elements);
         for i in 0..array(d,"animations")?.len() { self.checked_channels(i, &mut checks)?; }
         resources(d)
     }

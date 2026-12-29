@@ -132,10 +132,10 @@ fn three_corners_form_a_strip_or_fan_but_only_triangles_are_read_as_a_list() {
 
 #[test]
 fn float_vertex_ids_use_the_full_unsigned_24_bit_range() {
-    let p = sample::build(Some([0., 16_777_215., 0.]));
+    let p = sample::build(Some([0., 16_777_215., 0.])).unwrap();
     assert_eq!(p.vertex_ids(0,0,"_VERTEX_ID").unwrap(), [0, 16_777_215, 0]);
     for bad in [-1., 0.5, 16_777_216.] {
-        let p = sample::build(Some([0., bad, 0.]));
+        let p = sample::build(Some([0., bad, 0.])).unwrap();
         assert!(p.vertex_ids(0,0,"_VERTEX_ID").is_err());
     }
 }

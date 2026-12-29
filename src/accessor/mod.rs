@@ -6,12 +6,12 @@
 //! Use [Accessor::floats] or [Accessor::integers] to read a range into an existing slice.
 //! [Accessor::values] allocates a flat array for the entire accessor.
 
-use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, F32_VEC3_BYTES};
+use crate::model::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, F32_VEC3_BYTES};
 use std::ops::Range;
 
 use serde_json::Value;
 
-use crate::{Chunk, ReadError, layout::{Descriptor, Views, laid, span, size_of}};
+use crate::{Chunk, ReadError, model::layout::{Descriptor, Views, laid, span, size_of}};
 use serde::Deserialize;
 
 /// One accessor, resolved against the binary chunk.
@@ -44,7 +44,7 @@ struct Sparse<'a> {
 fn bytes_of(count: usize, element: usize, room: usize, what: &str) -> Result<usize, ReadError> {
     match count.checked_mul(element) {
         Some(bytes) if bytes <= room => Ok(bytes),
-        _ => Err(ReadError::Malformed(format!("{what} {count} of {element} bytes is more than the {room} bytes of the binary chunk"))),
+        _ => Err(ReadError::Malformed(format!("{what} needs {count} × {element} bytes, BIN has {room}"))),
     }
 }
 
@@ -54,19 +54,18 @@ fn view_bytes<'a>(document: &impl Views, bin: Chunk<'a>, view: usize, offset: us
 }
 
 fn held(bin: Chunk<'_>, view: usize, at: Range<usize>) -> Result<&[u8], ReadError> {
-    bin.at(at).ok_or_else(|| ReadError::Malformed(format!("buffer view {view} lies across two pieces of its data")))
+    bin.at(at).ok_or_else(|| ReadError::Malformed(format!("bufferViews[{view}] crosses a BIN segment boundary")))
 }
 
 pub(crate) fn whole<'a>(document: &Value, bin: Chunk<'a>, view: usize) -> Result<&'a [u8], ReadError> {
-    let v = document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("buffer view {view}")))?;
-    whole_view(v,bin,view,crate::layout::declared(document,bin.len())?)
+    let v = document["bufferViews"].get(view).ok_or_else(|| ReadError::Malformed(format!("missing bufferViews[{view}]")))?;
+    whole_view(v,bin,view,crate::model::layout::declared(document,bin.len())?)
 }
 
 pub(crate) fn whole_view<'a>(v:&Value, bin:Chunk<'a>, view:usize, declared:usize) -> Result<&'a [u8],ReadError> {
-    held(bin,view,crate::layout::View::extent(v,view,declared)?)
+    held(bin,view,crate::model::layout::View::extent(v,view,declared)?)
 }
 
-#[path = "gather.rs"]
 mod gather;
 
 impl<'a> Accessor<'a> {
@@ -76,8 +75,8 @@ impl<'a> Accessor<'a> {
     }
 
     pub(crate) fn from_document(document: &Value, bin: Chunk<'a>, at: usize, unordered: bool) -> Result<Self, ReadError> {
-        let a = document["accessors"].get(at).ok_or_else(|| ReadError::Malformed(format!("accessor {at}")))?;
-        let a = crate::layout::Object::<Descriptor>::deserialize(a).map_err(|e| crate::invalid(format!("/accessors/{at}"), e.to_string()))?;
+        let a = document["accessors"].get(at).ok_or_else(|| ReadError::Malformed(format!("missing accessors[{at}]")))?;
+        let a = crate::model::layout::Object::<Descriptor>::deserialize(a).map_err(|e| crate::invalid(format!("/accessors/{at}"), e.to_string()))?;
         Self::resolve_order(document, bin, at, &a, unordered)
     }
 
@@ -92,7 +91,7 @@ impl<'a> Accessor<'a> {
         }
         let width = a.width;
         let component = a.component_type;
-        let element = size_of(component)? * width;
+        let element = crate::Component::checked(component, || format!("/accessors/{at}/componentType"))?.bytes() * width;
         let normalized = a.normalized;
         if normalized && matches!(component, FLOAT | UNSIGNED_INT) {
             return Err(ReadError::Malformed("invalid normalized component".into()));
@@ -101,7 +100,7 @@ impl<'a> Accessor<'a> {
             Some(view) => {
                 let offset = a.byte_offset.unwrap_or(0);
                 let (at, stride) = laid(document, bin.len(), view, offset, count, element)?;
-                (held(bin, view, at.clone())?, stride, crate::layout::vertex_aligned(at.start, offset, stride))
+                (held(bin, view, at.clone())?, stride, crate::model::layout::vertex_aligned(at.start, offset, stride))
             }
             None => {
                 if a.byte_offset.is_some() {
@@ -516,7 +515,6 @@ impl<'a> Accessor<'a> {
 }
 
 #[cfg(test)]
-#[path = "accessor_tests.rs"]
 mod tests;
 
 /// Resolve a byte range in a buffer view. Returns the absolute range and the optional stride (zero when absent).

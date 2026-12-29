@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::format::mode;
-use crate::{Accessor, Parsed, ReadError, Result, invalid, document::{array, index}, geometry::{index_blocks, influence_blocks}};
+use crate::model::format::mode;
+use crate::model::document::{array, index};
+use crate::read::geometry::{index_blocks, influence_blocks};
+use crate::{Accessor, Parsed, ReadError, Result, invalid};
 use serde_json::Value;
 
 /// Geometry validation with resolved accessors retained for repeated reads.
@@ -38,7 +40,7 @@ impl Parsed<'_> {
     /// The inclusive limit applies independently to each accessor, including implicit rows.
     pub fn check_accessor_counts(&self, maximum:usize) -> Result<()> {
         for (i,a) in array(self.document(),"accessors")?.iter().enumerate() {
-            if crate::document::accessor_count(a,i)? > maximum {
+            if crate::model::document::accessor_count(a,i)? > maximum {
                 return Err(invalid(format!("/accessors/{i}/count"),"invalid accessor count"));
             }
         }
@@ -70,7 +72,7 @@ impl CheckedGeometry<'_> {
         list.iter().map(|p|{
             let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"/attributes/POSITION")?;
             Ok(CheckedPrimitive {source:p,table:&self.accessors,vertices:self.accessors[pos].count(),
-                mode:crate::scene::primitive_mode(p)?,targets:array(p,"targets")?.len()})
+                mode:crate::read::scene::primitive_mode(p)?,targets:array(p,"targets")?.len()})
         }).collect()
     }
 }
@@ -87,7 +89,7 @@ impl CheckedPrimitive<'_> {
 
     /// Number of validated JOINTS_n and WEIGHTS_n pairs, starting at set zero.
     pub fn influence_set_count(&self) -> usize {
-        crate::document::joint_attributes(&self.source["attributes"]).count()
+        crate::model::document::joint_attributes(&self.source["attributes"]).count()
     }
 
     /// Look up a vertex attribute, including custom semantics.

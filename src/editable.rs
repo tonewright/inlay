@@ -5,7 +5,7 @@
 //! Enabled by the default `editable` feature. The value type and traits below come from sonic-rs.
 
 use std::{borrow::Cow, io::Write};
-use crate::{ReadError, Result, glb::{Frame, parts}, document::check_header};
+use crate::{ReadError, Result, glb::{Frame, parts}, model::document::check_header};
 pub use sonic_rs::{Value, JsonValueTrait, JsonContainerTrait, JsonValueMutTrait, json};
 
 /// An eagerly parsed, mutable JSON tree with a borrowed BIN.
@@ -41,7 +41,11 @@ impl<'a> Editable<'a> {
     pub fn of_with_limits(bytes: &'a [u8], limits: crate::Limits) -> Result<Self> {
         let (json, bin) = parts(bytes)?;
         limits.json(json)?;
-        let document: Value = sonic_rs::from_slice(json).map_err(|e| ReadError::Malformed(format!("JSON: {e}")))?;
+        let document: Value = sonic_rs::from_slice(json).map_err(|error| {
+            // sonic-rs appends a multiline excerpt from the input after the location.
+            let message = error.to_string();
+            crate::error::json_error(message.split_once("\n\n").map_or(message.as_str(), |(summary, _)| summary))
+        })?;
         check(&document, bin.len())?;
         Ok(Self { document, original: Some(bytes), bin })
     }
@@ -61,7 +65,7 @@ impl<'a> Editable<'a> {
 
     fn json(&self) -> Result<String> {
         check(&self.document, self.bin.len())?;
-        sonic_rs::to_string(&self.document).map_err(|e| ReadError::Malformed(e.to_string()))
+        sonic_rs::to_string(&self.document).map_err(crate::error::json_error)
     }
 
     /// Borrow an untouched source or assemble a changed document. Recheck buffer declarations first.
@@ -95,7 +99,7 @@ fn unique<'a>(parent: &'a Value, field: &str, path: &str) -> Result<Option<&'a V
 fn check(document: &Value, size: usize) -> Result<()> {
     let asset = unique(document, "asset", "/asset")?.ok_or_else(|| crate::invalid("/asset", "missing asset"))?;
     let version = unique(asset, "version", "/asset/version")?.and_then(|v| v.as_str());
-    use crate::document::Buffer;
+    use crate::model::document::Buffer;
     let buffer = match unique(document, "buffers", "/buffers")? {
         None => Buffer::Absent,
         Some(value) => match value.as_array() {

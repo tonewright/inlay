@@ -73,6 +73,9 @@ It requires dense float32 positions and rejects shared position storage. If the 
 Inlay updates the bounds and serializes the JSON again. Other binary fields stay byte for byte
 identical. See [what an edit preserves](docs/FORMAT.md#editing-and-fidelity).
 
+Inlay returns errors without logging. Use `{error}` for a single-line message and
+[match the error variant](docs/VALIDATION.md#handle-errors) to decide how to recover.
+
 For untrusted files, cap the input size and [set reader limits](docs/VALIDATION.md#handling-large-inputs)
 before validation. A small sparse accessor can describe a large decoded array.
 

@@ -3,10 +3,10 @@
 
 //! Read geometry without allocating an editable JSON tree.
 
-use crate::format::mode;
+use crate::model::format::mode;
 use std::collections::BTreeMap;
 use serde::Deserialize;
-use crate::{Accessor, ReadError, Result, invalid, layout::{Descriptor, Object, View, Views}};
+use crate::{Accessor, Result, invalid, model::layout::{Descriptor, Object, View, Views}};
 
 /// Read-only mesh and accessor index over a borrowed GLB.
 ///
@@ -31,7 +31,7 @@ pub struct GeometryReader<'a> {
 #[serde(rename_all = "camelCase")]
 struct Index {
     asset: Object<Asset>,
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     buffers: Option<Vec<Object<Buffer>>>,
     #[serde(default)]
     buffer_views: Vec<Object<View>>,
@@ -48,13 +48,13 @@ struct Asset { version: String }
 struct Buffer {
     #[serde(rename = "byteLength")]
     size: usize,
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     uri: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 struct Mesh {
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     name: Option<String>,
     primitives: Vec<Object<Primitive>>,
 }
@@ -62,9 +62,9 @@ struct Mesh {
 #[derive(Deserialize)]
 struct Primitive {
     attributes: BTreeMap<String, usize>,
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     indices: Option<usize>,
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     mode: Option<u32>,
     #[serde(default)]
     targets: Vec<Object<Target>>,
@@ -73,7 +73,7 @@ struct Primitive {
 #[derive(Deserialize)]
 struct Target {
     #[serde(rename = "POSITION")]
-    #[serde(default, deserialize_with = "crate::layout::present")]
+    #[serde(default, deserialize_with = "crate::model::layout::present")]
     position: Option<usize>,
 }
 
@@ -94,15 +94,15 @@ impl<'a> GeometryReader<'a> {
     pub fn of_with_limits(bytes: &'a [u8], limits: crate::Limits) -> Result<Self> {
         let (json, bin) = crate::glb::parts(bytes)?;
         limits.json(json)?;
-        let Object(index) = serde_json::from_slice::<Object<Index>>(json).map_err(|e| ReadError::Malformed(e.to_string()))?;
-        use crate::document::Buffer as Declaration;
+        let Object(index) = serde_json::from_slice::<Object<Index>>(json).map_err(crate::error::json_error)?;
+        use crate::model::document::Buffer as Declaration;
         let buffer = match index.buffers.as_deref() {
             None if index.buffer_views.is_empty() => Declaration::Absent,
             None => return Err(invalid("/buffers", "buffer views require an embedded buffer")),
             Some([b]) if b.uri.is_none() => Declaration::Embedded(Some(b.size as u64)),
             _ => Declaration::Unsupported,
         };
-        let size = crate::document::check_header(Some(&index.asset.version), buffer, bin.len())?;
+        let size = crate::model::document::check_header(Some(&index.asset.version), buffer, bin.len())?;
         let bin = &bin[..size];
         Ok(Self { limits, index, bin })
     }
@@ -132,14 +132,14 @@ impl<'a> GeometryReader<'a> {
     pub fn attribute(&self, mesh: usize, primitive: usize, name: &str) -> Result<Accessor<'a>> {
         let p = self.primitive(mesh, primitive)?;
         let id = p.attributes.get(name)
-            .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}",crate::document::pointer_token(name)), "missing attribute"))?;
+            .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}",crate::model::document::pointer_token(name)), "missing attribute"))?;
         self.accessor(*id)
     }
 
     /// Read dense, finite mesh-local float32 positions in primitive order.
     pub fn positions(&self, mesh: usize) -> Result<Vec<[f32; 3]>> {
         let count = self.primitives(mesh)?.len();
-        crate::geometry::decode_positions(count, |i| self.attribute(mesh, i, "POSITION"))
+        super::geometry::decode_positions(count, |i| self.attribute(mesh, i, "POSITION"))
     }
 
     /// Read unsigned corner indices for an indexed triangle primitive. Check winding-order counts and vertex range.
@@ -152,7 +152,7 @@ impl<'a> GeometryReader<'a> {
         }
         let n = self.attribute(mesh, primitive, "POSITION")?.count();
         let mut out = Vec::new();
-        crate::geometry::indices(&a, n, &path, Some(&mut out))?;
+        super::geometry::indices(&a, n, &path, Some(&mut out))?;
         Ok(out)
     }
 

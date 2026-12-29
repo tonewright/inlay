@@ -7,16 +7,21 @@
 //! borrow encoded bytes with [Bin::raw]. [Bin::finish_glb] transfers the storage
 //! tables and buffer into a finished model.
 
-use crate::format::{F32_VEC3_BYTES, JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES};
+use crate::model::format::{F32_VEC3_BYTES, JOINTS_U8_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES};
 use std::borrow::Cow;
 
 use serde_json::{json, Map, Value};
 
 use crate::{Component, Dimensions, ReadError, invalid};
 use crate::chunk::{Chunk, Piece};
-use crate::Payload;
-#[path="payload.rs"]
+
+pub(crate) mod animation;
 pub(crate) mod payload;
+mod rebase;
+
+pub use rebase::rebase;
+pub(crate) use rebase::shifts;
+use payload::Payload;
 
 /// Unsigned 8-bit components.
 pub const UNSIGNED_BYTE: u32 = Component::U8 as u32;
@@ -201,7 +206,7 @@ impl<'a> Bin<'a> {
     /// Set the byte stride of a new vertex view before attaching accessors.
     pub fn set_stride(&mut self, view: usize, stride: usize) -> Result<(), ReadError> {
         let v = self.views.get_mut(view).ok_or_else(|| invalid("/bufferViews", "missing view"))?;
-        if !crate::layout::valid_stride(stride) || v["target"] == ELEMENT_ARRAY_BUFFER
+        if !crate::model::layout::valid_stride(stride) || v["target"] == ELEMENT_ARRAY_BUFFER
             || self.attached[view] {
             return Err(invalid("/bufferViews/byteStride", "invalid stride or view already in use"));
         }
@@ -322,7 +327,7 @@ impl<'a> Bin<'a> {
     /// Sets an accessor's bounds, which glTF requires of `POSITION` and animation inputs.
     pub fn bound(&mut self, accessor: usize, min: &[f32], max: &[f32]) -> Result<(), ReadError> {
         let a = self.accessors.get(accessor).ok_or_else(|| invalid("/accessors", "missing accessor"))?;
-        let width = crate::layout::width_of(a["type"].as_str().unwrap_or(""))?;
+        let width = crate::model::layout::width_of(a["type"].as_str().unwrap_or(""))?;
         if min.len() != width || max.len() != width || min.iter().zip(max).any(|(x,y)| !x.is_finite() || !y.is_finite() || x > y) {
             return Err(invalid(format!("/accessors/{accessor}"), "invalid bounds"));
         }
@@ -429,7 +434,7 @@ impl<'a> Bin<'a> {
         let mut a = source.clone();
         for path in ["/bufferView", "/sparse/indices/bufferView", "/sparse/values/bufferView"] {
             if let Some(v) = a.pointer_mut(path) {
-                let old = crate::document::number(v, "bufferView")?;
+                let old = crate::model::document::number(v, "bufferView")?;
                 let new = resolve(self, old).ok_or_else(|| invalid(path, "cannot copy view"))?;
                 *self.attached.get_mut(new).ok_or_else(|| invalid(path, "invalid view map"))? = true;
                 *v = json!(new);
@@ -511,10 +516,6 @@ fn each_vertex<T: Copy, const W: usize>(out: &mut [T], each: impl Fn(usize) -> [
     }
 }
 
-#[path="rebase.rs"]
-mod rebase;
-pub use rebase::rebase;
-pub(crate) use rebase::shifts;
 
 pub(crate) fn view_data<'a>(document: &Value, bytes: Chunk<'a>, at: usize) -> Option<&'a [u8]> {
     let view = document["bufferViews"].get(at)?;
