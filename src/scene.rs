@@ -115,15 +115,15 @@ use crate::document::{array, index};
 
 pub(crate) fn primitive_mode(p: &Value) -> Result<u32> {
     let Some(value) = p.get("mode") else { return Ok(mode::TRIANGLES as u32) };
-    Ok(index(value, mode::TRIANGLE_FAN as usize + 1, "mode")? as u32)
+    Ok(index(value, mode::TRIANGLE_FAN as usize + 1, "/mode")? as u32)
 }
 
 /// Resolve a forest in file order. Reject missing children, multiple parents and cycles.
 pub fn node_parents(nodes: &[Value]) -> Result<Vec<Option<usize>>> {
     let mut parents = vec![None; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
-        for c in array(n, "children")? {
-            let j = index(c, nodes.len(), "children")?;
+        for (slot,c) in array(n, "children")?.iter().enumerate() {
+            let j = index(c, nodes.len(), format_args!("/nodes/{i}/children/{slot}"))?;
             if parents[j].replace(i).is_some() { return Err(invalid("/nodes", "multiple parents")); }
         }
     }
@@ -204,13 +204,13 @@ impl Parsed<'_> {
         let primitives = array(&self.document()["meshes"][mesh], "primitives")?;
         if primitives.is_empty() { return Err(invalid("/meshes", "missing primitives")); }
         let n = array(self.document(), "accessors")?.len();
-        primitives.iter().map(|p| {
-            let positions = index(&p["attributes"]["POSITION"], n, "POSITION")?;
+        primitives.iter().enumerate().map(|(i,p)| {
+            let positions = index(&p["attributes"]["POSITION"], n, format_args!("/meshes/{mesh}/primitives/{i}/attributes/POSITION"))?;
             let a = self.accessor(positions)?;
             Ok(Primitive{
                 mode: primitive_mode(p)?,
                 positions,
-                indices: p.get("indices").map(|v| index(v, n, "indices")).transpose()?,
+                indices: p.get("indices").map(|v| index(v, n, format_args!("/meshes/{mesh}/primitives/{i}/indices"))).transpose()?,
                 vertices: a.count(),
                 stride: a.stride(),
                 targets: array(p, "targets")?.len(),
@@ -222,11 +222,12 @@ impl Parsed<'_> {
     /// No normal renormalization, coordinate conversion or UV flipping is performed.
     pub fn attribute_f32<const N: usize>(&self, mesh: usize, primitive: usize, name: &str) -> Result<Vec<[f32; N]>> {
         let a = self.attribute(mesh, primitive, name)?;
-        if a.width() != N { return Err(invalid(name, "unexpected attribute width")); }
+        let path = || format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}", crate::document::pointer_token(name));
+        if a.width() != N { return Err(invalid(path(), "unexpected attribute width")); }
         budget(a.count(), N*4, self.limits().decoded_bytes)?;
         let mut out = vec![[0.; N]; a.count()];
         a.floats(0..a.count(), &mut out)?;
-        if !out.iter().flatten().all(|v| v.is_finite()) { return Err(invalid(name, "nonfinite attribute")); }
+        if !out.iter().flatten().all(|v| v.is_finite()) { return Err(invalid(path(), "nonfinite attribute")); }
         Ok(out)
     }
 }

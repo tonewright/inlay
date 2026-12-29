@@ -74,7 +74,7 @@ impl<'a> Bin<'a> {
     /// ```
     pub fn finish(self, mut root: Value) -> Result<(Value,Payload<'a>),ReadError> {
         if !root.is_object() || ["buffers","bufferViews","accessors"].iter().any(|k|root.get(k).is_some()) {
-            return Err(invalid("/","expected root without storage tables"));
+            return Err(invalid("","expected root without storage tables"));
         }
         let length = self.byte_length();
         if length != 0 { root["buffers"] = json!([{"byteLength":length}]); }

@@ -201,10 +201,10 @@ impl Parsed<'_> {
                 let max = rows.joints.as_flattened().iter().copied().max().unwrap();
                 let promoted = width == JOINTS_U8_BYTES && max > u16::from(u8::MAX);
                 if max as usize >= palette || promoted && !matches!(selection,Selection::Mesh(_,JointPolicy::Widen)) {
-                    return Err(invalid(format!("JOINTS_{i}"),"joint exceeds palette or storage width"));
+                    return Err(invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/JOINTS_{i}"),"joint exceeds palette or storage width"));
                 }
                 if !rows.weights.as_flattened().iter().fold(true, |valid,v| valid & (0.0..=1.0).contains(v)) {
-                    return Err(invalid(format!("WEIGHTS_{i}"),"expected weights in [0,1]"));
+                    return Err(invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/WEIGHTS_{i}"),"expected weights in [0,1]"));
                 }
                 if promoted {
                     budget(n,JOINTS_U16_BYTES,self.limits().decoded_bytes.saturating_sub(plan.promoted.byte_length()))?;

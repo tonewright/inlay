@@ -103,7 +103,10 @@ fn invalid_edits_do_not_mutate_storage() {
     }
     let mut bad = rows(0);
     bad.weights[2][1] = f32::NAN;
-    assert!(p.replace_influences(0,0,0,&[bad]).is_err());
+    for (row,key) in [(bad,"WEIGHTS_0"),(rows(1),"JOINTS_0")] {
+        assert!(matches!(p.replace_influences(0,0,0,&[row]),Err(inlay::ReadError::Invalid{path,..})
+            if path==format!("/meshes/0/primitives/0/attributes/{key}")));
+    }
     let mut few = rows(0);
     few.weights.pop();
     assert!(p.replace_influences(0,0,0,&[few]).is_err());

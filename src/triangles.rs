@@ -140,6 +140,21 @@ impl<'a> Primitive<'a> {
         Ok(map.iter().map(|(name, id)| (name.as_str(), id.as_u64().unwrap() as usize)))
     }
 
+    fn check_counts(&self) -> Result<(),ReadError> {
+        // Public counts can change after resolution. Only a legacy empty index
+        // stream may suppress all corners on a nonempty primitive.
+        let corners = match (self.source.get("indices"),&self.indices) {
+            (None,None) => self.position.count(),
+            (Some(_),Some(a)) => a.count(),
+            (Some(id),None) if self.document["accessors"][number(id,"indices")?]["count"] == 0 => 0,
+            _ => return Err(malformed("inconsistent triangle indices")),
+        };
+        if !corners.is_multiple_of(3) || self.corners != corners || self.count != self.position.count() {
+            return Err(malformed("inconsistent triangle counts"));
+        }
+        Ok(())
+    }
+
     /// Visit complete triangles in winding order, adding `base` to each vertex.
     /// Returns the triangle count. Unindexed primitives use vertex order.
     /// Uses fixed scratch space. Invalid indices, overflow, the validation limit
@@ -154,10 +169,7 @@ impl<'a> Primitive<'a> {
     pub fn visit_triangles(&self, base:u32, mut visit:impl FnMut([u32;3])->Result<(),ReadError>) -> Result<usize,ReadError> {
         const TRIANGLES_PER_BLOCK:usize = 512;
         self.limits.check_work(self.corners)?;
-        if !self.corners.is_multiple_of(3) || self.count != self.position.count()
-            || self.indices.as_ref().map_or(self.corners != 0 && self.corners != self.count, |a| a.count()!=self.corners) {
-            return Err(malformed("inconsistent triangle counts"));
-        }
+        self.check_counts()?;
         let overflow = || crate::invalid("/indices","rebased vertex exceeds u32");
         if let Some(a) = &self.indices {
             crate::geometry::read_index_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"/indices", |ids| {
@@ -177,6 +189,7 @@ impl<'a> Primitive<'a> {
 
     /// Each corner's vertex in winding order, including implicit unindexed triangles.
     pub fn corner_vertices(&self) -> Result<Vec<u32>, ReadError> {
+        self.check_counts()?;
         let mut out = Vec::new();
         if let Some(a) = &self.indices {
             crate::geometry::indices(a, self.count, "/indices", Some(&mut out))?;

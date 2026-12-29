@@ -44,7 +44,7 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         for j in joints {
             if !seen.insert(index(j, nodes.len(), &path)?) { return Err(invalid(path, "duplicate joint")); }
         }
-        if let Some(root) = s.get("skeleton") { index(root, nodes.len(), &format!("/skins/{i}/skeleton"))?; }
+        if let Some(root) = s.get("skeleton") { index(root, nodes.len(), format_args!("/skins/{i}/skeleton"))?; }
         if let Some(id) = s.get("inverseBindMatrices") {
             let a = field(id, accessors, &format!("/skins/{i}/inverseBindMatrices"))?;
             crate::geometry::check_bind(a, joints.len(), i)?;
@@ -54,9 +54,9 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         let path = format!("/nodes/{i}");
         if !n.is_object() { return Err(invalid(path, "expected node object")); }
         crate::scene::transform(n, &path)?;
-        let mesh = n.get("mesh").map(|v| index(v, palettes.len(), &format!("{path}/mesh"))).transpose()?;
+        let mesh = n.get("mesh").map(|v| index(v, palettes.len(), format_args!("{path}/mesh"))).transpose()?;
         if let Some(s) = n.get("skin") {
-            let skin = index(s, skins.len(), &format!("{path}/skin"))?;
+            let skin = index(s, skins.len(), format_args!("{path}/skin"))?;
             let mesh = mesh.ok_or_else(|| invalid(&path, "skin without mesh"))?;
             let len = array(&skins[skin], "joints")?.len();
             palettes[mesh] = Some(palettes[mesh].map_or(len, |old: usize|old.min(len)));
@@ -98,7 +98,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         return Err(invalid(format!("/accessors/{pos_index}"), "POSITION needs min and max"));
     }
     if let Some(material) = p.get("material") {
-        index(material, array(model.document(), "materials")?.len(), &format!("{path}/material"))?;
+        index(material, array(model.document(), "materials")?.len(), format_args!("{path}/material"))?;
     }
     if pos.component_type() != FLOAT || pos.width() != 3 { return Err(invalid(path, "invalid POSITION format")); }
     let n = pos.count();

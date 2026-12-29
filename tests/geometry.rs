@@ -290,6 +290,38 @@ fn explicit_and_implicit_triangles_rebase_and_stop_at_limits() {
 }
 
 #[test]
+fn attribute_errors_escape_the_semantic_in_the_document_pointer() {
+    let mut m=make();
+    let attrs=&mut m.document_mut()["meshes"][0]["primitives"][0]["attributes"];
+    attrs["_A~/B"]=attrs["_SAMPLE"].clone();
+    let err=m.attribute_f32::<3>(0,0,"_A~/B").unwrap_err();
+    let inlay::ReadError::Invalid {path,..}=err else {panic!()};
+    assert_eq!(path,"/meshes/0/primitives/0/attributes/_A~0~1B");
+    assert_eq!(m.document().pointer(&path),Some(&json!(1)));
+}
+
+#[test]
+fn only_legacy_empty_indices_can_suppress_triangle_visits() {
+    let mut m=make();
+    let primitive=&mut m.document_mut()["meshes"][0]["primitives"][0];
+    let id=primitive.as_object_mut().unwrap().remove("indices").unwrap();
+    let mut implicit=m.triangles(0).unwrap().remove(0);
+    implicit.corners=0;
+    assert!(implicit.visit_triangles(0, |_| panic!()).is_err());
+    assert!(implicit.corner_vertices().is_err());
+
+    let doc=m.document_mut();
+    doc["accessors"][id.as_u64().unwrap() as usize]["count"]=json!(0);
+    doc["meshes"][0]["primitives"][0]["indices"]=id;
+    let doc=m.document();
+    let mut legacy=inlay::triangles::legacy_primitives(doc,m.bin(),&doc["meshes"][0]).unwrap().remove(0);
+    assert_eq!(legacy.visit_triangles(0, |_| panic!()).unwrap(),0);
+    assert!(legacy.corner_vertices().unwrap().is_empty());
+    legacy.corners=legacy.count;
+    assert!(legacy.visit_triangles(0, |_| panic!()).is_err());
+}
+
+#[test]
 fn ordered_and_random_sparse_gathers_match_dense_without_scratch() {
     let mut bin = Bin::default();
     let target = bin.morph(300,&(1..300).step_by(2).map(|i|(i,[i as f32;3])).collect::<Vec<_>>()).unwrap();

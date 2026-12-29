@@ -14,9 +14,9 @@ pub(crate) fn array<'a>(parent: &'a Value, key: &str) -> Result<&'a [Value]> {
     }
 }
 
-pub(crate) fn index(v: &Value, size: usize, path: &str) -> Result<usize> {
+pub(crate) fn index(v: &Value, size: usize, path: impl ToString) -> Result<usize> {
     v.as_u64().and_then(|i| usize::try_from(i).ok()).filter(|&i| i < size)
-        .ok_or_else(|| invalid(path, format!("invalid index {v} for {size} entries")))
+        .ok_or_else(|| invalid(path.to_string(), format!("invalid index {v} for {size} entries")))
 }
 
 pub(crate) fn number(v: &Value, what: &str) -> Result<usize> {

@@ -57,7 +57,7 @@ impl CheckedGeometry<'_> {
         array(self.document,"skins")?.iter().map(|s| {
             let joints=array(s,"joints")?.len();
             let matrices=s.get("inverseBindMatrices").map(|v| {
-                Ok::<_,ReadError>(self.accessor(index(v,self.accessors.len(),"inverseBindMatrices")?)?.count())
+                Ok::<_,ReadError>(self.accessor(index(v,self.accessors.len(),"/inverseBindMatrices")?)?.count())
             }).transpose()?;
             Ok(SkinInfo {joints,matrices})
         }).collect()
@@ -68,7 +68,7 @@ impl CheckedGeometry<'_> {
         let list=array(&self.document["meshes"][mesh],"primitives")?;
         if list.is_empty() {return Err(invalid("/meshes","missing mesh or primitives"));}
         list.iter().map(|p|{
-            let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"POSITION")?;
+            let pos=index(&p["attributes"]["POSITION"],self.accessors.len(),"/attributes/POSITION")?;
             Ok(CheckedPrimitive {source:p,table:&self.accessors,vertices:self.accessors[pos].count(),
                 mode:crate::scene::primitive_mode(p)?,targets:array(p,"targets")?.len()})
         }).collect()

@@ -132,7 +132,8 @@ pub enum ReadError {
     Unsupported(String),
     /// A structural or semantic error located by a JSON pointer.
     Invalid {
-        /// Path relative to the supplied JSON root, such as a document or a standalone mesh.
+        /// JSON pointer relative to the document or the object being checked.
+        /// Some checks identify a containing table or a field shared by several entries.
         path: String,
         /// Failed requirement.
         reason: String,
