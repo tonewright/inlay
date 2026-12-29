@@ -5,9 +5,7 @@
 
 use crate::{format::FLOAT, lane::View};
 use serde_json::Value;
-use crate::{Accessor, ReadError, invalid, accessor::{byte_field, number, laid}, scene::array};
-
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{Accessor, ReadError, Result, invalid, layout::laid, document::{array, byte_field, number}};
 
 /// One checked batch over an immutable document. Its storage index lives only as long as the batch.
 pub struct RowEditor<'a> {
@@ -74,12 +72,10 @@ impl RowEditor<'_> {
                 for j in view.rows() {
                     if j == id { continue; }
                     let b = &doc["accessors"][j];
-                    let width = crate::accessor::element_size(b)?;
+                    let width = crate::layout::element_size(b)?;
                     let (other,step)=range(b,width)?;
                     if other.end<=r.start || r.end<=other.start {continue;}
-                    let x=byte_field(a,"byteOffset")? % stride;
-                    let y=byte_field(b,"byteOffset")? % step;
-                    if step!=stride || x+size>stride || y+width>stride || (y<x+size && x<y+width) { return Err(bad()); }
+                    if step!=stride || !crate::lane::disjoint_lanes(a,size,b,width,stride)? { return Err(bad()); }
                 }
             }
         }
@@ -100,7 +96,7 @@ impl RowEditor<'_> {
         let acc = Accessor::of(self.doc, self.source, id)?;
         let a = &self.doc["accessors"][id];
         if acc.component_type()!=FLOAT || acc.normalized() { return Err(invalid("/accessors","expected float32")); }
-        crate::validate::validate_layout(self.doc,a,"/accessors")?;
+        crate::layout::validate_layout(self.doc,a,"/accessors")?;
         let mut visit = |field:&Value, n| -> Result<()> {
             let (r,stride) = laid(self.doc, self.bytes.len(), number(&field["bufferView"],"bufferView")?,
                 byte_field(field,"byteOffset")?,n,N*4)?;
@@ -123,9 +119,9 @@ impl RowEditor<'_> {
     /// Sparse and implicit indices require rebuilding and are refused.
     pub fn reverse_triangles(&mut self, id:usize, vertices:usize) -> Result<()> {
         let acc = Accessor::of(self.doc, self.source, id)?;
-        let size = crate::accessor::size_of(acc.component_type())?;
+        let size = crate::layout::size_of(acc.component_type())?;
         self.check(id, "SCALAR", size)?;
-        crate::validate::validate_layout(self.doc,&self.doc["accessors"][id],"/accessors")?;
+        crate::layout::validate_layout(self.doc,&self.doc["accessors"][id],"/accessors")?;
         if acc.is_sparse() || !acc.has_base() || acc.stride()!=size || !acc.count().is_multiple_of(3) {
             return Err(ReadError::Unsupported("expected packed dense triangle indices".into()));
         }

@@ -5,10 +5,8 @@
 
 use crate::bin::{ARRAY_BUFFER, ELEMENT_ARRAY_BUFFER};
 use crate::format::FLOAT;
-use crate::{Parsed, ReadError, invalid, scene::{array,index}};
+use crate::{Parsed, ReadError, Result, invalid, document::{array,index}};
 use serde_json::Value;
-
-type Result<T> = std::result::Result<T,ReadError>;
 
 fn object(v:&Value) -> Result<()> {
     if !v.is_object() || v.get("name").is_some_and(|n|!n.is_string())
@@ -179,7 +177,7 @@ impl Parsed<'_> {
                 }
             }
         }
-        let mut checks = crate::animation::AnimationChecks::new(self.limits.validation_elements);
+        let mut checks = crate::animation::AnimationChecks::new(self.limits().validation_elements);
         for i in 0..array(d,"animations")?.len() { self.checked_channels(i, &mut checks)?; }
         resources(d)
     }

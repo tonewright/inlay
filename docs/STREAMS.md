@@ -1,6 +1,23 @@
 # Streaming geometry and animation
 
-**Inlay 0.10 · 2026-12-28.** Read geometry in blocks, reuse validated accessors and load selected animation tracks.
+**Inlay 0.11 · 2026-12-28.** Read geometry in blocks, reuse validated accessors and load selected animation tracks.
+
+## Gather triangle corners
+
+Use `Accessor::gather_floats` when an index list selects rows in a different order.
+Repeated indices produce repeated rows. The output must match the number of indices.
+The reader checks the full list before writing and applies the same normalization,
+zero padding and truncation rules as `floats`.
+
+```rust
+fn uvs(p: &inlay::triangles::Primitive<'_>) -> Result<Vec<[f32; 2]>, inlay::ReadError> {
+    let Some(uv) = p.attribute("TEXCOORD_0")? else { return Ok(Vec::new()) };
+    let ids = p.corner_vertices()?;
+    let mut out = vec![[0.; 2]; ids.len()];
+    uv.gather_floats(&ids, &mut out)?;
+    Ok(out)
+}
+```
 
 ## Inspect geometry repeatedly
 

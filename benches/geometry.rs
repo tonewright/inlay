@@ -7,7 +7,7 @@ use inlay::{Parsed, Metadata};
 mod fixtures;
 use fixtures::sample;
 
-fn bench<T>(name: &str, bytes: usize, f: impl Fn() -> T) {
+fn bench<T>(name: &str, bytes: usize, mut f: impl FnMut() -> T) {
     black_box(f());
     let mut samples = [0.; 11];
     for time in &mut samples {
@@ -81,6 +81,45 @@ fn main() {
         let json = inlay::json_chunk(&file).unwrap().len();
         let model = parse();
         let bin = model.bin().whole();
+        let ids:Vec<_> = (0..n as u32).map(|id| (id*17)%n as u32).collect();
+        let a = model.accessor(0).unwrap();
+        let gather = || {
+            let mut rows = vec![[0.;3];ids.len()];
+            a.gather_floats(black_box(&ids),&mut rows).unwrap();
+            rows
+        };
+        let expand = || {
+            let mut rows = vec![[0.;3];n];
+            a.floats(0..n,&mut rows).unwrap();
+            black_box(&ids).iter().map(|&i| rows[i as usize]).collect::<Vec<_>>()
+        };
+        assert_eq!(gather(),expand());
+        bench("gather positions",n*12,gather);
+        bench("decode then gather",n*12,expand);
+        let repeated = ids.repeat(3);
+        let sparse = model.accessor(2).unwrap();
+        let mut corners = vec![[0.;3];repeated.len()];
+        bench("repeat sparse corners",corners.len()*12,|| {
+            sparse.gather_floats(&repeated,&mut corners).unwrap();
+            black_box(&corners);
+        });
+        let text = std::str::from_utf8(&file[inlay::json_chunk(&file).unwrap()]).unwrap();
+        let frame = inlay::glb::Frame::new(text,&bin).unwrap();
+        let mut out = Vec::with_capacity(bytes);
+        frame.write_to(&mut out).unwrap();
+        assert_eq!(out,file);
+        bench("stream to Vec",bytes,|| {out.clear();frame.write_to(&mut out).unwrap(); black_box(&out).len()});
+        bench("borrow slices",0,|| black_box(&frame).slices());
+        let mut vectored = || {
+            use std::io::{IoSlice,Write};
+            out.clear();
+            let slices = frame.slices().map(IoSlice::new);
+            assert_eq!(out.write_vectored(&slices).unwrap(),bytes);
+            black_box(&out).len()
+        };
+        vectored();
+        bench("vectored to Vec",bytes,vectored);
+        assert_eq!(out,file);
         let moved: Vec<_> = (0..n as u32).step_by(13).map(|id| (id, [1.;3])).collect();
         let append = |policy| {
             let mut p = parse();

@@ -5,8 +5,7 @@
 
 use std::ops::Range;
 use serde_json::Value;
-use crate::{ReadError, invalid, scene::array, accessor::{number, byte_field}};
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{ReadError, Result, invalid, document::{array, number, byte_field}};
 
 pub(crate) struct Span {
     pub(crate) accessor: usize,
@@ -81,7 +80,7 @@ impl Storage {
             Prefix { start, end: longest.0, id: longest.1, second }
         }).collect();
         let view = |v:&Value| -> Result<usize> {
-            crate::scene::index(&v["bufferView"], table.len(), "/bufferViews")
+            crate::document::index(&v["bufferView"], table.len(), "/bufferViews")
         };
         for image in array(doc, "images")? {
             if image.get("bufferView").is_some() { let v = &mut views[view(image)?]; v.image = true; v.shared = true; }
@@ -147,7 +146,7 @@ impl Span {
         for (i, v) in items(&doc["bufferViews"]).enumerate() {
             if i == self.view { continue; }
             let len = number(&v["byteLength"], "view length")?;
-            let (other, _) = crate::accessor::span(doc, bin, i, 0, len)?;
+            let (other, _) = crate::layout::span(doc, bin, i, 0, len)?;
             if other.start < self.bytes.end && other.end > self.bytes.start { return Err(alias()); }
         }
         for (i, a) in items(&doc["accessors"]).enumerate() {
@@ -165,11 +164,10 @@ impl Span {
         // Disjoint lanes in a single interleaved record may share a view.
         let view = &doc["bufferViews"][self.view];
         if view.get("byteStride").is_none() { return Err(alias()); }
-        let pos = byte_field(&doc["accessors"][self.accessor], "byteOffset")? % self.stride;
-        let other = byte_field(a, "byteOffset")? % self.stride;
-        let width = crate::accessor::element_size(a)?;
-        if pos + size > self.stride || other + width > self.stride
-            || (other < pos + size && pos < other + width) { return Err(alias()); }
+        let width = crate::layout::element_size(a)?;
+        if !disjoint_lanes(&doc["accessors"][self.accessor], size, a, width, self.stride)? {
+            return Err(alias());
+        }
         Ok(())
     }
 }
@@ -182,4 +180,10 @@ pub(crate) fn editable(doc: &Value, mesh: Option<usize>) -> Result<()> {
         return Err(ReadError::Unsupported("editing extended geometry".into()));
     }
     Ok(())
+}
+
+pub(crate) fn disjoint_lanes(a: &Value, size: usize, b: &Value, width: usize, stride: usize) -> Result<bool> {
+    let x = byte_field(a, "byteOffset")? % stride;
+    let y = byte_field(b, "byteOffset")? % stride;
+    Ok(x + size <= stride && y + width <= stride && (x + size <= y || y + width <= x))
 }

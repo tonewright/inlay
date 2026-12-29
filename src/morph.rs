@@ -6,27 +6,7 @@
 use crate::format::FLOAT;
 use std::collections::HashSet;
 use serde_json::json;
-use crate::{Parsed, Bin, ReadError, invalid};
-
-/// Index storage for a new morph. Existing accessors are never re-encoded.
-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
-pub enum MorphIndices {
-    /// Preserve the original encoder and stable output hashes.
-    #[default]
-    U32,
-    /// Use one, two or four bytes per stored index.
-    Compact,
-}
-
-impl MorphIndices {
-    pub(crate) fn width(self, last: u32) -> u64 {
-        match self {
-            Self::Compact if last <= u8::MAX as u32 => 1,
-            Self::Compact if last <= u16::MAX as u32 => 2,
-            _ => 4,
-        }
-    }
-}
+use crate::{Parsed, MorphIndices, Bin, ReadError, invalid};
 
 impl Parsed<'_> {
     /// Append a named position morph to a single-primitive mesh and return its number of moved vertices.
@@ -132,7 +112,7 @@ impl Parsed<'_> {
             let fields = m["primitives"][0]["targets"][target].as_object()
                 .filter(|fields| !fields.is_empty()).ok_or_else(|| problem("empty target"))?;
             for id in fields.values() {
-                let id = crate::accessor::number(id, "target accessor")?;
+                let id = crate::document::number(id, "target accessor")?;
                 if doc["accessors"][id]["count"] != count {
                     return Err(problem("wrong existing morph vertex count"));
                 }
@@ -152,34 +132,10 @@ impl Parsed<'_> {
     }
 
     fn commit_morphs(&mut self, mesh:usize, batch: Batch<'_>) -> Result<Vec<usize>, ReadError> {
-        let Batch { mut part, entries, counts, targets, .. } = batch;
+        let Batch { part, entries, counts, targets, .. } = batch;
         if entries.is_empty() { return Ok(counts); }
-        let doc = self.document();
-        let problem = |s: &str| invalid(format!("/meshes/{mesh}"), s);
-        let start = self.bin().len();
-        let view = doc["bufferViews"].as_array().ok_or_else(|| problem("missing views"))?.len();
-        let accessor = doc["accessors"].as_array().ok_or_else(|| problem("missing accessors"))?.len();
-        if !doc["buffers"].as_array().is_some_and(|b| b.len() == 1 && b[0].is_object() && b[0].get("uri").is_none())
-            || doc["buffers"][0]["byteLength"].as_u64().is_none_or(|n| !crate::glb::matches_bin_length(n, start))
-            || !start.is_multiple_of(4) {
-            return Err(problem("expected one aligned embedded buffer with room for morph data"));
-        }
-        crate::glb::length(0, start.saturating_add(part.byte_length())).map_err(|_| problem("morph too large"))?;
-        for (i, a) in part.accessors.iter_mut().enumerate() {
-            a["sparse"]["indices"]["bufferView"] = json!(view + 2*i);
-            a["sparse"]["values"]["bufferView"] = json!(view + 2*i + 1);
-        }
-        for v in &mut part.views {
-            v["byteOffset"] = json!(start + v["byteOffset"].as_u64().unwrap() as usize);
-        }
-        let views = std::mem::take(&mut part.views);
-        let accessors = std::mem::take(&mut part.accessors);
-        self.bin.append(part.into_pieces());
-        let length = self.bin().len();
+        let accessor = self.append_streams(part)?;
         let doc = self.document_mut();
-        doc["buffers"][0]["byteLength"] = json!(length);
-        doc["bufferViews"].as_array_mut().unwrap().extend(views);
-        doc["accessors"].as_array_mut().unwrap().extend(accessors);
         let m = &mut doc["meshes"][mesh];
         if m["primitives"][0].get("targets").is_none() { m["primitives"][0]["targets"] = json!([]); }
         if m.get("weights").is_none() { m["weights"] = json!(vec![0.0; targets]); }
@@ -219,11 +175,11 @@ impl<'n> Batch<'n> {
         let end = self.start.saturating_add(self.part.byte_length()).saturating_add(indices)
             .saturating_add(moved.len().saturating_mul(crate::format::F32_VEC3_BYTES));
         crate::glb::length(0, end).map_err(|_| invalid("/buffers", "morph too large"))?;
-        let computed = self.part.encode_morph(count, moved, encoding)?;
-        let (min,max) = limits.unwrap_or(computed);
-        let a = self.part.accessors.last_mut().expect("newly encoded target");
-        a["min"] = json!(min);
-        a["max"] = json!(max);
+        let bounds = match limits {
+            Some((min,max)) => crate::bin::MorphBounds::Dense(min,max),
+            None => crate::bin::MorphBounds::Sparse,
+        };
+        self.part.encode_morph(count, moved, encoding, bounds)?;
         self.entries.push((name, weight));
         Ok(())
     }
@@ -236,15 +192,24 @@ impl<'n> Batch<'n> {
         let mut low = [f32::INFINITY; 3];
         let mut high = [f32::NEG_INFINITY; 3];
         let mut seen = 0;
+        let mut previous_zero = false;
         for delta in deltas {
             if seen >= count { return Err(wrong_count()); }
+            let id = seen;
+            seen += 1;
+            // ARM extrema can distinguish opposite zero signs. Only collapse repeated +0 rows.
+            if delta.map(f32::to_bits) == [0;3] {
+                if previous_zero { continue; }
+                previous_zero = true;
+            } else {
+                previous_zero = false;
+                if delta != [0.;3] { moved.push((id as u32,delta)); }
+            }
             for k in 0..3 {
                 if !delta[k].is_finite() { return Err(invalid("/sparse", "nonfinite delta")); }
                 low[k] = low[k].min(delta[k]);
                 high[k] = high[k].max(delta[k]);
             }
-            if delta != [0.; 3] { moved.push((seen as u32, delta)); }
-            seen += 1;
         }
         if seen != count { return Err(wrong_count()); }
         self.push(count, name, weight, &moved, MorphIndices::U32, Some((low,high)))

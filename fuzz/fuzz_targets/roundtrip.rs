@@ -44,12 +44,23 @@ fuzz_target!(|bytes: &[u8]| {
     if edit.remap_morph_targets(&[inlay::MorphRemap { mesh:0, keep:&[] }]).is_err() {
         assert_eq!(edit.to_bytes().unwrap(), bytes);
     }
+    let _ = p.check_skin_edit(0,0);
+    let mut animated = Parsed::of(bytes).unwrap();
+    if animated.remap_animated_morph_targets(&[inlay::MorphRemap { mesh:0, keep:&[(0,"A")] }]).is_err() {
+        assert_eq!(animated.to_bytes().unwrap(),bytes);
+    }
     let Ok(geometry)=p.checked_geometry() else { return };
     if let Ok(list)=geometry.primitives(0) && let Some(p)=list.first()
         && let Some(a)=p.target(0,"POSITION") {
         let mut rows=vec![[0.;3];a.count()];
         a.visit_moved(|id,v| {rows[id as usize]=v;Ok(())}).unwrap();
         assert_eq!(rows.as_flattened(),a.values().unwrap());
+        if !rows.is_empty() {
+            let ids = [(rows.len()-1) as u32,0,0];
+            let mut out = [[0.;3];3];
+            a.gather_floats(&ids,&mut out).unwrap();
+            assert_eq!(out,ids.map(|i| rows[i as usize]));
+        }
     }
     let _ = p.validate_references();
     if let Ok(primitives) = p.primitives(0) && let Some(first) = primitives.first() {

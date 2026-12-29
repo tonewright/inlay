@@ -46,6 +46,16 @@ pub fn generated(compare: impl Fn(usize, &[u8], &[[f32;3]], &[u8], &[[f32;3]])) 
         assert_eq!(p.to_bytes().unwrap(),direct.to_bytes().unwrap(), "seed {seed}");
         let appended = p.to_bytes().unwrap();
         let source = Parsed::validated(&appended).unwrap();
+        let ids = [(n-1) as u32, 0, (seed%n) as u32, 0];
+        for (accessor,expected) in [(0,&data),(1,&delta)] {
+            let mut rows = [[-1.;3];4];
+            source.accessor(accessor).unwrap().gather_floats(&ids,&mut rows).unwrap();
+            assert_eq!(rows,ids.map(|i| expected[i as usize]));
+            let repeat:Vec<_> = (0..n as u32).rev().chain([0,0]).collect();
+            let mut corners = vec![[0.;3];repeat.len()];
+            source.accessor(accessor).unwrap().gather_floats(&repeat,&mut corners).unwrap();
+            assert!(corners.iter().zip(repeat).all(|(v,i)| v==&expected[i as usize]));
+        }
         let fast = inlay::GeometryReader::of(&appended).unwrap();
         assert_eq!(fast.morph_positions(0,0,0).unwrap().values().unwrap(), delta.concat());
         compare(seed, &bytes, &data, &appended, &delta);

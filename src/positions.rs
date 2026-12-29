@@ -6,9 +6,7 @@
 use crate::format::{FLOAT, F32_VEC3_BYTES};
 use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, accessor::{laid, number, byte_field}};
-
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{Parsed, ReadError, Result, layout::laid, document::{number, byte_field}};
 
 type Edits<'p> = Vec<(Span, &'p [[f32;3]])>;
 
@@ -45,14 +43,18 @@ fn same_metadata(left: &Value, right: &Value, spans: &[Span]) -> bool {
 impl Span {
     fn resolve(doc: &Value, bin: usize, accessor: usize) -> Result<Self> {
         let a = &doc["accessors"][accessor];
+        if a.get("extensions").is_some() {
+            return Err(ReadError::Unsupported("extended position accessor".into()));
+        }
         if a["componentType"] != FLOAT || a["type"] != "VEC3" || a.get("sparse").is_some()
             || a.get("normalized").is_some_and(|x| x != false) {
             return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
         }
         let count = number(&a["count"], "vertex count")?;
         let view = number(&a["bufferView"], "position view")?;
-        let (bytes, stride) = laid(doc, bin, view, byte_field(a, "byteOffset")?, count, F32_VEC3_BYTES)?;
-        if count == 0 || !bytes.start.is_multiple_of(4) || !stride.is_multiple_of(4) {
+        let offset = byte_field(a, "byteOffset")?;
+        let (bytes, stride) = laid(doc, bin, view, offset, count, F32_VEC3_BYTES)?;
+        if count == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
             return Err(ReadError::Malformed("empty or misaligned positions".into()));
         }
         Ok(Self { accessor, view, bytes, stride, count })
@@ -76,55 +78,12 @@ pub fn bounds(points: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3])> {
     Ok((low, high))
 }
 
-pub(crate) fn decode<'a>(count: usize, get: impl Fn(usize) -> Result<crate::Accessor<'a>>) -> Result<Vec<[f32; 3]>> {
-    let checked = |i| {
-        let a = get(i)?;
-        if !a.has_base() || a.is_sparse() || a.component_type() != FLOAT || a.width() != 3 {
-            return Err(ReadError::Unsupported("expected dense float32 VEC3 positions".into()));
-        }
-        if !a.aligned || !a.stride().is_multiple_of(4) {
-            return Err(ReadError::Malformed("misaligned positions".into()));
-        }
-        Ok(a)
-    };
-    if count == 1 { return collect(&[checked(0)?]); }
-    let accessors = (0..count).map(checked).collect::<Result<Vec<_>>>()?;
-    collect(&accessors)
-}
-
-fn collect(accessors: &[crate::Accessor<'_>]) -> Result<Vec<[f32; 3]>> {
-    let total = accessors.iter().fold(0usize, |n, a| n.saturating_add(a.count()));
-    crate::budget(total, F32_VEC3_BYTES, accessors[0].limit)?;
-
-    let mut out: Vec<[f32;3]> = Vec::with_capacity(total);
-    for a in accessors {
-        if a.stride() == F32_VEC3_BYTES && let Ok(rows) = bytemuck::try_cast_slice::<u8,[f32;3]>(a.bytes) {
-            out.extend_from_slice(rows);
-        } else {
-            out.extend(a.bytes.chunks(a.stride()).map(|r| bytemuck::pod_read_unaligned::<[f32;3]>(&r[..F32_VEC3_BYTES])));
-        }
-    }
-    if out.iter().flatten().fold(false, |bad,v| bad | !v.is_finite()) {
-        return Err(ReadError::Malformed("nonfinite positions".into()));
-    }
-    Ok(out)
-}
-
 impl<'a> Parsed<'a> {
     fn position_spans(&self, mesh: usize) -> Result<Vec<Span>> {
-        let primitives = self.document["meshes"][mesh]["primitives"].as_array().filter(|p| !p.is_empty())
-            .ok_or_else(|| ReadError::Malformed("missing mesh or primitives".into()))?;
-        primitives.iter().map(|p| {
-            let at = number(&p["attributes"]["POSITION"], "POSITION accessor")?;
-            Span::resolve(&self.document, self.bin().len(), at)
+        self.position_primitives(mesh)?.iter().map(|p| {
+            let at = crate::document::attribute_id(p, "POSITION")?;
+            Span::resolve(self.document(), self.bin().len(), at)
         }).collect()
-    }
-
-    /// Dense, finite XYZ values in mesh-local units, in primitive order.
-    pub fn positions(&self, mesh: usize) -> Result<Vec<[f32; 3]>> {
-        let count = self.document["meshes"][mesh]["primitives"].as_array().filter(|p| !p.is_empty())
-            .ok_or_else(|| ReadError::Malformed("missing mesh or primitives".into()))?.len();
-        decode(count, |i| self.attribute(mesh, i, "POSITION"))
     }
 
     /// Reject edits to shared storage, encoded geometry or data referenced by unhandled extensions.
@@ -134,13 +93,13 @@ impl<'a> Parsed<'a> {
     }
 
     fn checked_spans(&self, mesh:usize) -> Result<Vec<Span>> {
-        editable(&self.document, Some(mesh))?;
+        editable(self.document(), Some(mesh))?;
         let spans = self.position_spans(mesh)?;
         if let [span] = &spans[..] {
-            span.exclusive(F32_VEC3_BYTES, "position", &self.document, self.bin().len())?;
+            span.exclusive(F32_VEC3_BYTES, "position", self.document(), self.bin().len())?;
         } else {
-            let storage = crate::lane::Exclusive::new(&self.document, self.bin().len())?;
-            for span in &spans { storage.check(span, F32_VEC3_BYTES, "position", &self.document)?; }
+            let storage = crate::lane::Exclusive::new(self.document(), self.bin().len())?;
+            for span in &spans { storage.check(span, F32_VEC3_BYTES, "position", self.document())?; }
         }
         Ok(spans)
     }
@@ -151,7 +110,7 @@ impl<'a> Parsed<'a> {
         let spans = self.checked_spans(mesh)?;
         let changed = || ReadError::Malformed("edit changed data outside the selected rest positions".into());
         if self.bin().len() != edit.bin().len() { return Err(changed()); }
-        if !(self.original_json.is_some() && self.original_json == edit.original_json) && self.document() != edit.document()
+        if !self.same_document(edit)
             && !same_metadata(self.document(),edit.document(),&spans) {
             return Err(changed());
         }
@@ -206,7 +165,6 @@ impl<'a> Parsed<'a> {
             }
             if invalid { return Err(ReadError::Malformed("nonfinite positions".into())); }
             if last == 0 { continue; }
-            self.original = None;
             if (low, high) != (min, max) {
                 let a = &mut self.document_mut()["accessors"][s.accessor];
                 a["min"] = json!(min);
@@ -225,7 +183,7 @@ impl<'a> Parsed<'a> {
     /// and count changes before writing. Update only bounds whose numeric extrema changed.
     pub fn with_positions(mut self, mesh: usize, points: &[[f32; 3]]) -> Result<Self> {
         for (s, replacement) in self.prepare(mesh, points)? {
-            let bytes = &mut self.bin.to_mut()[s.bytes];
+            let bytes = &mut self.bin_mut()[s.bytes];
             if s.stride == F32_VEC3_BYTES {
                 bytes.copy_from_slice(bytemuck::cast_slice(replacement));
             } else {
@@ -252,7 +210,7 @@ impl<'a> Parsed<'a> {
 
     fn emit_positions<W: std::io::Write>(mut self, mesh: usize, points: &[[f32;3]], make: impl FnOnce(usize) -> Result<W>) -> Result<W> {
         let mut edits = self.prepare(mesh,points)?;
-        if let Some(data) = self.original {
+        if edits.is_empty() && let Some(data) = self.original_bytes() {
             let mut out = make(data.len())?;
             out.write_all(data)?;
             return Ok(out);

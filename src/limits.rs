@@ -47,11 +47,11 @@ impl Limits {
                 .ok_or(ReadError::ValidationLimit { limit: self.validation_elements })?;
             Ok::<_, ReadError>(())
         };
-        let accessors = crate::scene::array(doc, "accessors")?;
+        let accessors = crate::document::array(doc, "accessors")?;
         for a in accessors { charge(a)?; }
         if full {
-            for mesh in crate::scene::array(doc, "meshes")? {
-                for p in crate::scene::array(mesh, "primitives")? {
+            for mesh in crate::document::array(doc, "meshes")? {
+                for p in crate::document::array(mesh, "primitives")? {
                     let mut reference = |v: &Value| {
                         if let Some(a) = v.as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|i| accessors.get(i)) {
                             charge(a)?;

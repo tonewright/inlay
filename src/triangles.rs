@@ -9,7 +9,7 @@
 use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT, FLOAT, mode};
 use serde_json::Value;
 
-use crate::{Accessor, Chunk, ReadError, Limits, Parsed, accessor::number};
+use crate::{Accessor, Chunk, ReadError, Limits, Parsed, document::number};
 
 /// A triangle primitive with resolved positions, indices and position morphs.
 pub struct Primitive<'a> {
@@ -65,10 +65,10 @@ impl<'a> Primitive<'a> {
         check(attributes)?;
         let accessor = |at: &Value| Accessor::of(document, bin, number(at, "accessor")?).map(|a| a.limited(limits));
         let position = accessor(&attributes["POSITION"])?;
-        if position.width() != 3 || position.component_type() != FLOAT { return Err(malformed("expected float POSITION VEC3")); }
+        position.check_position_format()?;
         let count = position.count();
-        let empty = unordered && primitive.get("indices").and_then(Value::as_u64).is_some_and(|id| {
-            let a = &document["accessors"][id as usize];
+        let empty = unordered && primitive.get("indices").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()).is_some_and(|id| {
+            let a = &document["accessors"][id];
             a["count"] == 0 && a["type"] == "SCALAR"
                 && matches!(a["componentType"].as_u64(), Some(UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT))
         });
@@ -80,7 +80,7 @@ impl<'a> Primitive<'a> {
         if !corners.is_multiple_of(3) {
             return Err(malformed("indices that are not whole triangles"));
         }
-        let entries = crate::scene::array(primitive, "targets")?;
+        let entries = crate::document::array(primitive, "targets")?;
         let mut targets = Vec::with_capacity(entries.len());
         for (k, target) in entries.iter().enumerate() {
             check(target)?;
@@ -141,7 +141,7 @@ impl<'a> Primitive<'a> {
         if let Some(a) = &self.indices {
             crate::geometry::indices(a, self.count, "indices", Some(&mut out))?;
         } else {
-            crate::budget(self.corners, 4, self.position.limit)?;
+            crate::budget(self.corners, 4, self.position.decode_limit())?;
             out.extend(0..u32::try_from(self.corners).map_err(|_| malformed("too many vertices"))?);
         }
         Ok(out)
@@ -164,12 +164,12 @@ pub fn legacy_primitives<'a>(document: &'a Value, bin: impl Into<Chunk<'a>>, mes
 impl Parsed<'_> {
     /// Resolve a mesh's triangle primitives in file order using this reader's allocation limits.
     pub fn triangles(&self, mesh: usize) -> Result<Vec<Primitive<'_>>, ReadError> {
-        resolve(self.document(), self.bin(), &self.document()["meshes"][mesh], self.limits, false)
+        resolve(self.document(), self.bin(), &self.document()["meshes"][mesh], self.limits(), false)
     }
 }
 
 fn resolve<'a>(document: &'a Value, bin: Chunk<'a>, mesh: &'a Value, limits: Limits, unordered: bool) -> Result<Vec<Primitive<'a>>, ReadError> {
-    let entries = crate::scene::array(mesh, "primitives")?;
+    let entries = crate::document::array(mesh, "primitives")?;
     if entries.is_empty() { return Err(malformed("missing mesh primitives")); }
     let mut base = 0;
     let mut out = Vec::with_capacity(entries.len());

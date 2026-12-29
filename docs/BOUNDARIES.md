@@ -1,6 +1,6 @@
 # What Inlay checks
 
-**Inlay 0.10 · 2026-12-28.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
+**Inlay 0.11 · 2026-12-29.** Inlay handles GLB bytes, storage and core geometry. Your application selects the data to change and decides what the result means.
 
 | Task | Inlay | Your application |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | Read custom attributes | Decodes a named stream and preserves repeated IDs | Defines the semantic and maps IDs across topology changes |
 | Edit a skin | Checks palette slots, storage widths and individual weights | Chooses joints, influence counts, normalization and sum tolerances |
 | Read animations | Resolves selected tracks, keys and cubic tangents | Evaluates interpolation and applies transforms |
-| Remap morphs | Keeps primitive targets, names and instance weights aligned | Selects the order and names, handles animated weights |
+| Remap morphs | Keeps primitive targets, names and instance weights aligned. Can rewrite weight channels | Selects the order, names and animation policy |
 | Copy a mesh | Checks references and borrows shared views | Remaps scene links, materials and application metadata |
 | Estimate decoded size | Counts vertices, corners, attributes and targets per instance | Sets row costs, caps work and chooses a memory limit |
 | Write output | Emits headers, JSON, BIN data and padding | Flushes the writer, handles partial writes and replaces files |
@@ -27,6 +27,21 @@ consider editing the node transform instead.
 
 See [validation scope](VALIDATION.md#validation-scope) for the checks each reader performs
 and [editing guarantees](FORMAT.md#editing-and-fidelity) for the bytes each operation preserves.
+
+## Code organization
+
+| Responsibility | Owner |
+| --- | --- |
+| GLB headers, chunk lengths and padding | `glb` reads and writes the frame. `chunk` provides contiguous and segmented BIN views. |
+| Document fields and storage layout | `document` checks JSON fields and the embedded buffer declaration. `layout` resolves ranges and alignment. |
+| Geometry reads | `Accessor` decodes one stream. `geometry` combines streams for both `GeometryReader` and `Parsed`. |
+| Validation | `validate` builds a `CheckedGeometry` index only after checking storage, meshes and the node hierarchy. |
+| Assembly | `Bin` owns the view and accessor tables and relocates references. `Payload` holds just the bytes. `Glb` caches the finished JSON. |
+| Edits | `Parsed` owns cache invalidation and appends staged streams. A BIN-only edit retains the original JSON spelling. |
+| Shared storage | `lane` checks for overlaps. Each editor decides which references it can safely change. |
+| Morph remapping | `remap` selects slots and stages changes to checked animation channels. Equivalent slot orders can share an output stream. |
+
+The public entry points are [listed by task](../README.md). Edit plans and storage indexes are private to the operation.
 
 ## What ships
 

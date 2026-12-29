@@ -1,6 +1,6 @@
 # Validating and editing a GLB
 
-**Inlay 0.10 · 2026-12-28.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
+**Inlay 0.11 · 2026-12-28.** Choose how much of a file to parse, which references to check and how much decoded data to allow.
 
 ## Choose a reader
 
@@ -98,13 +98,18 @@ fn select(file: &mut inlay::Parsed<'_>) -> Result<(), inlay::ReadError> {
 }
 ```
 
-Each mesh can appear once per call. The edit covers `extras.targetNames`, each primitive’s
-`targets`, mesh defaults and all instance weight overrides. An empty selection removes those
-fields. Unreferenced accessors and BIN data stay in place. The call checks slot alignment
+A mesh can appear once per call. An empty selection removes `extras.targetNames`, primitive
+`targets`, mesh defaults and all node overrides. Other selections update those fields. Unreferenced accessors and BIN data stay in place. The call checks slot alignment
 across the entire selection before mutation. It does not validate accessor data.
 
 A pure rename preserves weight animation. Reordering or removing slots fails on affected
-weight animation or unsupported extensions. Rebuild such tracks separately before editing.
+weight animation or unsupported extensions.
+
+Use `remap_animated_morph_targets` with the same selection to include weight tracks. It validates
+all core channels in each affected animation. It remaps LINEAR and STEP values and all three
+CUBICSPLINE rows per key. A shared sampler splits only when its users need different outputs.
+Removing every slot also removes the affected channels. The edit fails if this would leave an
+empty animation. Remove that clip explicitly if you intend to discard it. See [fidelity](FORMAT.md#editing-and-fidelity).
 
 ## Handling large inputs
 
@@ -171,8 +176,7 @@ Omitted deltas contribute positive zero to bounds. Use `append_position_rows` fo
 
 ## Upgrading from 0.4
 
-The five checked position operations, `Parsed::of`, `Parsed::validated`, `json_chunk` and morph
-append keep their signatures. The builder and error changes require source updates.
+Update builder calls and error handling when upgrading from 0.4.
 
 | Before | In 0.5 |
 | --- | --- |

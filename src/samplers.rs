@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT};
-use crate::{Bin, Component, Dimensions, Parsed, ReadError, invalid, scene::{array,index}};
+use crate::{Bin, Component, Dimensions, Parsed, ReadError, Result, invalid, document::{array,index}};
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,BTreeSet};
 
-type Result<T> = std::result::Result<T,ReadError>;
 fn bad() -> ReadError { invalid("/animations/samplers","invalid clock, interpolation, layout or key count") }
 
 /// glTF interpolation record layout. Evaluation belongs to the caller.

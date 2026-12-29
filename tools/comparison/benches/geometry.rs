@@ -93,6 +93,7 @@ fn compare(data: &[u8]) {
     pair("assemble fresh", || frame().to_vec(), || black_box(&glb).to_vec().unwrap());
     let mut left = Vec::with_capacity(data.len());
     let mut right = Vec::with_capacity(data.len());
+    if std::env::var_os("INLAY_SWAP_BUFFERS").is_some() { std::mem::swap(&mut left,&mut right); }
     pair("assemble reused", || {
         frame().assemble_into(&mut left);
         black_box(&left).len()

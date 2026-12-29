@@ -37,16 +37,27 @@ pub fn primitives(count: usize) -> Vec<u8> {
     Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap()
 }
 
-pub fn skin(n: usize) -> Vec<u8> {
-    let mut b = Bin::default();
-    let pos = b.floats(Dimensions::Vec3,n, |_| {}).unwrap();
-    b.bound(pos, &[0.;3], &[0.;3]).unwrap();
-    let mut attributes = serde_json::Map::new();
-    attributes.insert("POSITION".into(),json!(pos));
-    b.influences(&mut attributes, &vec![0; n*4], &[1f32,0.,0.,0.].repeat(n), 4, inlay::bin::JointWidth::Narrowest).unwrap();
-    let doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
+pub fn skin(n:usize) -> Vec<u8> { skinned(n,1,1) }
+
+pub fn skinned(vertices:usize, parts:usize, sets:usize) -> Vec<u8> {
+    let n=vertices/parts;
+    let mut b=Bin::default();
+    let mut primitives=Vec::new();
+    let mut weights = vec![0f32;sets*4];
+    weights[0]=1.;
+    let weights = weights.repeat(n);
+    let joints = vec![0;weights.len()];
+    for _ in 0..parts {
+        let pos=b.floats(Dimensions::Vec3,n, |_| {}).unwrap();
+        b.bound(pos,&[0.;3],&[0.;3]).unwrap();
+        let mut attrs=serde_json::Map::new();
+        attrs.insert("POSITION".into(),json!(pos));
+        b.influences(&mut attrs,&joints,&weights,sets*4,inlay::bin::JointWidth::Narrowest).unwrap();
+        primitives.push(json!({"attributes":attrs}));
+    }
+    let doc=json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":b.byte_length()}],
         "accessors":b.accessors(), "bufferViews":b.views(), "nodes":[{"mesh":0,"skin":0},{"children":[2,3]}, {}, {}],
-        "skins":[{"joints":[1,2]}],"meshes":[{"primitives":[{"attributes":attributes}]}]});
+        "skins":[{"joints":[1,2]}],"meshes":[{"primitives":primitives}]});
     Parsed::built(Cow::Owned(doc), b.into_pieces()).to_bytes().unwrap()
 }
 

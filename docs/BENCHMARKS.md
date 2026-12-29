@@ -2,6 +2,61 @@
 
 **Measurement record · 2026-12-28.** Timings are specific to each fixture, build and machine. Use the [measurement guide](PERFORMANCE.md) to repeat the current comparisons.
 
+## Version 0.11
+
+Median of three runs on one logical CPU of a Windows i9-13900KF with Rust 1.95.
+Other builds were active. The [gltf-rs comparison](../README.md#comparison-with-gltf-rs)
+uses six runs, swapping the two reused allocations in half of them.
+
+### Skin editing
+
+Each fixture splits 60,000 vertices across one mesh. Each set has four byte joint indices
+and four float weights per vertex. Every first joint changes. Timings in milliseconds
+include parsing, editing and writing a new vector. Preflight starts from the parsed file.
+The [harness](../benches/scaling.rs) compares all output bytes and validates the result.
+All columns use 0.11 without default features.
+
+| Primitives | Sets | Preflight | Separate calls | Mutable batch | Direct batch |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 0.003 | 1.533 | 1.647 | 0.687 |
+| 10 | 1 | 0.018 | 1.876 | 1.514 | 0.814 |
+| 50 | 1 | 0.085 | 4.832 | 1.859 | 1.186 |
+| 100 | 1 | 0.162 | 13.746 | 2.217 | 1.598 |
+| 200 | 1 | 0.353 | 50.883 | 3.469 | 2.926 |
+| 400 | 1 | 0.681 | 194.584 | 5.421 | 4.844 |
+| 1 | 2 | 0.004 | 2.746 | 2.748 | 1.467 |
+| 100 | 2 | 0.294 | 15.111 | 4.209 | 3.091 |
+| 400 | 2 | 1.306 | 201.992 | 8.451 | 7.777 |
+
+With 400 primitives and one set, preflight used 135,600 bytes of peak live heap.
+Direct output used 2,168,112 bytes including the 2,120,112-byte GLB. The input file,
+parsed document and replacement arrays were already available.
+
+### One morph and indexed reads
+
+The [version harness](PERFORMANCE.md#measure-many-primitives-and-targets) compares 0.11 against 0.10.0 at `18ebf9b`
+with default features disabled. One vertex in thirteen moves. The isolated append column
+excludes parsing and serialization. Each end-to-end pair checks identical GLB output.
+Times are in microseconds.
+
+| Record bytes | Append 0.10 | Append 0.11 | Full edit 0.10 | Full edit 0.11 |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 318.7 | 130.0 | 930.0 | 726.6 |
+| 32 | 308.4 | 122.9 | 1377.4 | 1187.7 |
+
+The [geometry harness](../benches/geometry.rs) gathers 60,000 float32 positions
+in a fixed permutation. Both paths allocate the result. The direct read avoids a
+720,000-byte temporary. With caller storage, dense gathering allocated zero bytes.
+
+| Record bytes | Decode then gather (µs) | Direct gather (µs) |
+| ---: | ---: | ---: |
+| 12 | 517.42 | 121.64 |
+| 32 | 573.63 | 157.55 |
+
+For the 2.78 MB fixture, writing a prepared frame into a reused vector took
+91.00 µs with `write_to` and 91.55 µs using vectored writes.
+Both destinations were in memory. These times exclude filesystem I/O.
+
 ## Version 0.10
 
 Median microseconds across three paired runs on one logical processor of an i9-13900KF,

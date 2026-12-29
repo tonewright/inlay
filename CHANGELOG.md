@@ -1,6 +1,16 @@
 # Changelog
 
-**Release history · 2026-12-28.** Changes to the Git version of Inlay.
+**Release history · 2026-12-29.** Changes to the Git version of Inlay.
+
+## 0.11.0
+
+- Reject an empty `buffers` array consistently across the full-document and geometry readers.
+- Check both offsets for dense position alignment and refuse edits to extended position accessors.
+- Report the failing accessor and component field when validating malformed sparse storage.
+- Check, replace or write all skin sets for one mesh in a single transaction. Opt in to wider joint storage with `JointPolicy::Widen`.
+- Read attributes in corner order with `Accessor::gather_floats`.
+- Remap animated weights and cubic tangents with `remap_animated_morph_targets`. The existing remapper retains its rejection policy.
+- Skip redundant bounds updates when appending position morphs with many zero rows.
 
 ## 0.10.0
 

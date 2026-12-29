@@ -4,7 +4,7 @@
 //! Check animation references and sample times. The caller evaluates interpolation.
 
 use crate::format::FLOAT;
-use crate::{Parsed, ReadError, invalid, scene::{array,index}};
+use crate::{Parsed, ReadError, invalid, document::{array,index}};
 
 /// A checked channel with accessor indices and a node target.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -39,7 +39,7 @@ impl Parsed<'_> {
     /// Resolve a core animation. Checks monotonically increasing finite times,
     /// output widths, count, interpolation and targets. Does not sample a pose.
     pub fn animation_channels(&self, animation:usize) -> Result<Vec<Channel<'_>>,ReadError> {
-        self.checked_channels(animation, &mut AnimationChecks::new(self.limits.validation_elements))
+        self.checked_channels(animation, &mut AnimationChecks::new(self.limits().validation_elements))
     }
 
     pub(crate) fn checked_channels(&self, animation: usize, checks: &mut AnimationChecks)
@@ -61,7 +61,7 @@ impl Parsed<'_> {
             for id in [input,output] {
                 if checks.checked.insert(id) {
                     let stream=self.accessor(id)?;
-                    checks.budget = checks.budget.checked_sub(stream.count()).ok_or(ReadError::ValidationLimit {limit:self.limits.validation_elements})?;
+                    checks.budget = checks.budget.checked_sub(stream.count()).ok_or(ReadError::ValidationLimit {limit:self.limits().validation_elements})?;
                     if id != input { stream.check_finite()?; }
                 }
             }
@@ -101,7 +101,7 @@ impl Parsed<'_> {
                 return Err(bad());
             }
             let (_,kind,lanes)=property.layout();
-            let n=crate::accessor::number(&doc["accessors"][input]["count"],"input count")?;
+            let n=crate::document::number(&doc["accessors"][input]["count"],"input count")?;
             let expected=n.checked_mul(lanes).and_then(|n| n.checked_mul(interpolation.rows())).ok_or_else(bad)?;
             if doc["accessors"][output]["type"]!=kind.as_str() || doc["accessors"][output]["count"]!=expected {return Err(bad());}
             result.push(Channel{sampler,node,path,input,output,interpolation:interpolation.as_str()});

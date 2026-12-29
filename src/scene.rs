@@ -4,9 +4,7 @@
 //! Ordered scene facts. No coordinate conversion, evaluation, welding or renaming.
 use crate::format::mode;
 use serde_json::Value;
-use crate::{Parsed, ReadError, invalid, budget};
-
-type Result<T> = std::result::Result<T, ReadError>;
+use crate::{Parsed, Result, invalid, budget};
 
 /// Local transform as authored. A missing transform reads as identity TRS.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,18 +111,7 @@ pub(crate) fn transform(n: &Value, path: &str) -> Result<Transform> {
     }
 }
 
-pub(crate) fn array<'a>(parent: &'a Value, key: &str) -> Result<&'a [Value]> {
-    match parent.get(key) {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        _ => Err(invalid(format!("/{key}"), "expected an array")),
-    }
-}
-
-pub(crate) fn index(v: &Value, size: usize, path: &str) -> Result<usize> {
-    v.as_u64().and_then(|i| usize::try_from(i).ok()).filter(|&i| i < size)
-        .ok_or_else(|| invalid(path, format!("invalid index {v} for {size} entries")))
-}
+use crate::document::{array, index};
 
 pub(crate) fn primitive_mode(p: &Value) -> Result<u32> {
     let Some(value) = p.get("mode") else { return Ok(mode::TRIANGLES as u32) };
@@ -192,7 +179,7 @@ impl Parsed<'_> {
                 skin: n.get("skin").map(|v| index(v, skins, &path)).transpose()?,
                 parent: parents[i],
                 transform: transform(n, &path)?,
-                weights: n.get("weights").map(|v| floats(v, &path, self.limits.decoded_bytes)).transpose()?,
+                weights: n.get("weights").map(|v| floats(v, &path, self.limits().decoded_bytes)).transpose()?,
             })
         }).collect()
     }
@@ -200,7 +187,7 @@ impl Parsed<'_> {
     /// Return the stored mesh-level default weights, if present.
     pub fn mesh_weights(&self, mesh: usize) -> Result<Option<Vec<f32>>> {
         let m = array(self.document(), "meshes")?.get(mesh).ok_or_else(|| invalid("/meshes", "missing mesh"))?;
-        m.get("weights").map(|v| floats(v, &format!("/meshes/{mesh}/weights"), self.limits.decoded_bytes)).transpose()
+        m.get("weights").map(|v| floats(v, &format!("/meshes/{mesh}/weights"), self.limits().decoded_bytes)).transpose()
     }
 
     /// True if an animation track is present, without evaluating it.
@@ -209,12 +196,12 @@ impl Parsed<'_> {
     /// Original node indices in skin palette order.
     pub fn skin_joints(&self, skin: usize) -> Result<Vec<usize>> {
         let nodes = array(self.document(), "nodes")?.len();
-        joint_indices(&self.document["skins"][skin], nodes, self.limits)
+        joint_indices(&self.document()["skins"][skin], nodes, self.limits())
     }
 
     /// Primitive layout without loading vertex arrays. A mesh can contain multiple primitives.
     pub fn primitives(&self, mesh: usize) -> Result<Vec<Primitive>> {
-        let primitives = array(&self.document["meshes"][mesh], "primitives")?;
+        let primitives = array(&self.document()["meshes"][mesh], "primitives")?;
         if primitives.is_empty() { return Err(invalid("/meshes", "missing primitives")); }
         let n = array(self.document(), "accessors")?.len();
         primitives.iter().map(|p| {
@@ -236,7 +223,7 @@ impl Parsed<'_> {
     pub fn attribute_f32<const N: usize>(&self, mesh: usize, primitive: usize, name: &str) -> Result<Vec<[f32; N]>> {
         let a = self.attribute(mesh, primitive, name)?;
         if a.width() != N { return Err(invalid(name, "unexpected attribute width")); }
-        budget(a.count(), N*4, self.limits.decoded_bytes)?;
+        budget(a.count(), N*4, self.limits().decoded_bytes)?;
         let mut out = vec![[0.; N]; a.count()];
         a.floats(0..a.count(), &mut out)?;
         if !out.iter().flatten().all(|v| v.is_finite()) { return Err(invalid(name, "nonfinite attribute")); }

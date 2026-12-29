@@ -1,6 +1,6 @@
 # Measuring GLB operations
 
-**Inlay 0.10 · 2026-12-28.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
+**Inlay 0.11 · 2026-12-28.** Compare allocation costs and reproduce the [benchmark results](BENCHMARKS.md) with generated inputs.
 
 ## Memory costs by operation
 
@@ -13,6 +13,10 @@
 | `Parsed::of` | Owned JSON tree, borrowed BIN and original file. |
 | `Parsed::validated` | Also allocates accessor and hierarchy tables. Skin and triangle checks use fixed-size blocks. Validation scans stored sparse deltas without expanding their implicit zeros. |
 | `Accessor::floats`, `integers`, `index_range` | Reuse caller storage. Nonzero range starts use binary search on validated sparse IDs. Reuse an accessor across windows. |
+| `Accessor::gather_floats` | Dense input uses caller storage only. Ordered sparse input uses binary searches for small selections. For at least one request per source row on average, it decodes once if the temporary fits the budget. Legacy unordered input always needs the dense temporary for a nonempty gather. |
+| `check_skin_edit` | One shared storage index across primitives. No joint or weight arrays. |
+| `mesh_influences_to_bytes` | Keeps borrowed input and patches one output allocation. Promotion stages the new joint streams and clones the document. |
+| `remap_animated_morph_targets` | Clones affected animation metadata. Stages one new float stream per source output and distinct slot selection. The combined new streams must fit the decode budget. |
 | `Accessor::values` | Dense f32 output. `values_with_limit` can tighten the reader cap. The default 256 MiB cap applies per checked numeric output, not to total process memory. |
 | `replace_influences` | Borrowed BIN stays borrowed on a byte-identical edit. A changed edit copies borrowed storage once and reuses owned storage. Input arrays cost 24 bytes per vertex per set. |
 | `append_joints` | Checks the palette once per batch. A new explicit matrix stream costs 64 bytes per joint plus temporary storage and leaves the original BIN prefix in place. |
@@ -46,7 +50,9 @@ editing one primitive when each primitive belongs to a separate mesh.
 
 The morph test alternates seven individual and batch runs on the same prepared inputs
 after verifying exact GLB equality. Times exclude initial parsing and final serialization.
-Run `python tools/history.py --baseline 0.9 --runs 3` for paired version measurements.
+The skin table compares individual replacements, a mutable batch and direct output. It includes
+parsing and writing for each edit path. The preflight column starts from a parsed model.
+Run `python tools/history.py --baseline 0.10 --runs 3` for paired version measurements.
 The history output includes parsing in `edit + output`. Run `cargo bench --locked --bench allocations`
 separately to measure peak heap.
 
@@ -73,6 +79,7 @@ are 12, 12 and 32 bytes respectively.
   dominate. This comparison excludes mesh generation and JSON serialization. Fresh output uses
   `to_vec` on each side. Reuse compares `Frame::assemble_into` with `Glb::to_writer` into cleared
   vectors of sufficient capacity. Both include writing the header, payloads and padding.
+  Set `INLAY_SWAP_BUFFERS=1` for a second run with the two reusable allocations exchanged.
 - **Stage BIN + assemble** models a producer that builds an owned binary chunk before framing it.
   Both sides allocate a vector with capacity for the entire file and copy the same BIN into it.
   Inlay calls `wrap_bin`. gltf-rs takes the owned BIN and calls `Glb::to_vec`. Both return the same
@@ -107,7 +114,7 @@ sink write took zero allocations. Borrowing the finished reader took two allocat
 
 Run `cargo bench --locked --bench geometry` first to cache dependencies. Run `python tools/history.py --runs 5`
 with full repository history. Each comparison builds the working tree and one pinned archive in the
-same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8 and 0.9.
+same release executable without default features. The baselines cover 0.6 with owned BIN assembly, 0.7, 0.8, 0.9 and 0.10.
 Each pair checks its result and alternates 15 batches of at least five milliseconds, reporting median
 microseconds per operation. Parsing and validation return the BIN length after checking the fixture
 documents once. The last column divides historical time by current time. Use several runs on the same

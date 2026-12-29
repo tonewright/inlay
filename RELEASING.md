@@ -4,7 +4,7 @@
 
 ## Compatibility
 
-The minimum supported Rust version for 0.9 is 1.95.0. Test the declared minimum on all CI platforms.
+The minimum supported Rust version for 0.11 is 1.95.0. Test the declared minimum on all CI platforms.
 Announce any increase with migration instructions in a new minor release before 1.0.
 Keep patch releases source-compatible. Record intentional breaks at minor boundaries.
 Review the error variants, feature defaults and public dependency types together with method signatures.

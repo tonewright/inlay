@@ -229,6 +229,15 @@ fn normalized_skin_lanes_preserve_integer_precision_and_authored_sums() {
         };
         bytes[start..start + raw.len()*3].copy_from_slice(&raw.repeat(3));
         let p = Parsed::validated(&bytes).unwrap();
+        let weights = p.accessor(2).unwrap();
+        let mut out = [[0.;5];2];
+        weights.gather_floats(&[2,0],&mut out).unwrap();
+        assert_eq!(&out[0][..4],expected);
+        assert_eq!(out[1][4],0.);
+        let saved = out;
+        assert!(weights.gather_floats(&[1,3],&mut out).is_err());
+        assert!(weights.gather_floats(&[],&mut out).is_err());
+        assert_eq!(out,saved);
         assert_eq!(p.influence_set(0, 0, 0, 1).unwrap().weights, [expected; 3]);
     }
 }

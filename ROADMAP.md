@@ -1,11 +1,11 @@
 # Roadmap
 
-**Planned work after 0.10 · 2026-12-28.** See the [changelog](CHANGELOG.md) for shipped APIs.
+**Planned work after 0.11 · 2026-12-28.** See the [changelog](CHANGELOG.md) for shipped APIs.
 
 ## Library
 
 - Measure segmented files with many primitives on dedicated hardware. Track elapsed time and peak allocations separately.
-- Evaluate weight track rewriting against animated files. Structural morph edits currently reject affected tracks.
+- Measure animated weight remapping on large clips with several meshes sharing output streams.
 - Collect examples of incompatible API changes and migration costs before committing to a stable 1.0 API.
 
 ## Distribution

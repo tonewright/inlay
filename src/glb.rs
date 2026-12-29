@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Frame encoded JSON and optional binary data as a GLB.
+//! Read GLB framing or write encoded JSON and optional binary data as a GLB.
 //!
 //! All integers are little-endian. Chunk lengths include padding to a multiple of four bytes.
 //! JSON uses spaces for padding. The optional BIN chunk uses zero bytes.
@@ -34,6 +34,44 @@ const JSON: u32 = u32::from_le_bytes(*b"JSON");
 const BIN: u32 = u32::from_le_bytes(*b"BIN\0");
 
 use std::io::{self, Write};
+use crate::ReadError;
+
+fn word(data: &[u8], at: usize) -> Result<usize, ReadError> {
+    data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+        .ok_or_else(|| ReadError::Malformed("truncated GLB header".into()))
+}
+
+pub(crate) fn header(data: &[u8]) -> Result<(usize, usize), ReadError> {
+    if data.get(..4) != Some(&MAGIC.to_le_bytes()) || word(data, 4)? != VERSION as usize || data.get(FILE_HEADER + 4..JSON_OFFSET) != Some(&JSON.to_le_bytes()) {
+        return Err(ReadError::Malformed("invalid GLB 2.0 header".into()));
+    }
+    let (total, len) = (word(data, 8)?, word(data, FILE_HEADER)?);
+    if total < JSON_OFFSET || !total.is_multiple_of(4) || !len.is_multiple_of(4) || len > total - JSON_OFFSET {
+        return Err(ReadError::Malformed("invalid JSON chunk length".into()));
+    }
+    Ok((total,len))
+}
+
+/// Return the padded JSON range of a complete GLB.
+pub fn json_chunk(data: &[u8]) -> Result<std::ops::Range<usize>, ReadError> {
+    let (total, len) = header(data)?;
+    if total != data.len() { return Err(ReadError::Malformed("invalid GLB length".into())); }
+    Ok(JSON_OFFSET..JSON_OFFSET + len)
+}
+
+pub(crate) fn parts(data: &[u8]) -> Result<(&[u8], &[u8]), ReadError> {
+    let json = json_chunk(data)?;
+    let at = json.end;
+    let bin = if data.len() == at { &[][..] } else {
+        let tail = &data[at..];
+        let len = word(tail, 0)?;
+        if tail.get(4..CHUNK_HEADER) != Some(&BIN.to_le_bytes()) || len % 4 != 0 || len != tail.len() - CHUNK_HEADER {
+            return Err(ReadError::Malformed("invalid BIN length or unexpected chunk".into()));
+        }
+        &tail[CHUNK_HEADER..]
+    };
+    Ok((&data[json], bin))
+}
 
 pub(crate) fn matches_bin_length(declared: u64, size: usize) -> bool {
     declared <= size as u64 && size as u64 - declared <= MAX_PADDING as u64
@@ -103,7 +141,7 @@ impl<'a> Frame<'a> {
     #[inline]
     pub fn to_vec(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.total);
-        self.assemble_into(&mut out);
+        self.append_to(&mut out);
         out
     }
 
@@ -112,6 +150,11 @@ impl<'a> Frame<'a> {
     pub fn assemble_into(&self, out: &mut Vec<u8>) {
         out.clear();
         out.reserve(self.total);
+        self.append_to(out);
+    }
+
+    #[inline]
+    fn append_to(&self, out:&mut Vec<u8>) {
         out.extend_from_slice(&self.head);
         out.extend_from_slice(self.json);
         out.extend_from_slice(&self.middle[..self.split]);

@@ -6,6 +6,8 @@
 #[path="fixtures/parts.rs"]
 mod parts;
 use parts::model;
+#[allow(dead_code)]
+mod fixtures;
 use inlay::{MorphIndices, Parsed};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
@@ -65,6 +67,34 @@ fn morph(n: usize) {
     println!("morphs {n} single_us {:.2} batch_us {:.2}", singles[3], batches[3]);
 }
 
+fn skin(parts:usize, count:usize) {
+    use inlay::JointPolicy::Preserve;
+    let file=fixtures::skinned(60_000,parts,count);
+    let p=Parsed::validated(&file).unwrap();
+    let sets:Vec<Vec<_>>=(0..parts).map(|i| (0..count).map(|s| {
+        let mut set=p.influence_set(0,i,s,2).unwrap();
+        for row in &mut set.joints { row[0]=1; }
+        set
+    }).collect()).collect();
+    let separate=|| {
+        let mut p=Parsed::of(&file).unwrap();
+        for (i,s) in sets.iter().enumerate() { p.replace_influences(0,i,0,s).unwrap(); }
+        p.to_bytes().unwrap()
+    };
+    let batch=|| {
+        let mut p=Parsed::of(&file).unwrap();
+        p.replace_mesh_influences(0,0,&sets,Preserve).unwrap();
+        p.to_bytes().unwrap()
+    };
+    let direct=|| Parsed::of(&file).unwrap().mesh_influences_to_bytes(0,0,&sets,Preserve).unwrap();
+    let expected=separate();
+    assert_eq!(batch(),expected);
+    assert_eq!(direct(),expected);
+    Parsed::validated(&expected).unwrap();
+    let pre=time(|| p.check_skin_edit(0,0).unwrap());
+    println!("skin,{parts},{count},{pre:.2},{:.2},{:.2},{:.2}",time(separate),time(batch),time(direct));
+}
+
 fn main() {
     println!("prims,bin_runs,read_us,validate_us,preflight_us,write_us,one_mesh_preflight_us");
     for n in [1, 10, 50, 100, 200, 400] {
@@ -107,4 +137,7 @@ fn main() {
         }
     }
     for n in [10, 100, 200, 400] { morph(n); }
+    println!("skin,primitives,sets,preflight_us,separate_us,batch_us,direct_us");
+    for n in [1,10,50,100,200,400] { skin(n,1); }
+    for n in [1,100,400] { skin(n,2); }
 }

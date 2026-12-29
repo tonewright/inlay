@@ -239,3 +239,124 @@ fn unsupported_slot_references_leave_the_source_intact() {
     p.document_mut()["meshes"][0]["primitives"][0]["targets"][0] = json!({});
     assert!(p.remap_morph_targets(&[MorphRemap { mesh:0, keep:&[] }]).is_err());
 }
+
+fn animated(mode:&str) -> Parsed<'static> {
+    let mut p = instances();
+    let mut bytes = p.bin().whole().into_owned();
+    let doc = p.document_mut();
+    let first = doc["accessors"].as_array().unwrap().len();
+    let n = if mode=="CUBICSPLINE" { 12 } else { 4 };
+    for count in [2,n] {
+        let view = doc["bufferViews"].as_array().unwrap().len();
+        doc["bufferViews"].as_array_mut().unwrap().push(json!({"buffer":0,"byteOffset":bytes.len(),"byteLength":4*count}));
+        let mut a = json!({"bufferView":view,"componentType":5126,"type":"SCALAR","count":count});
+        if count==2 { a["min"]=json!([0]); a["max"]=json!([1]); }
+        doc["accessors"].as_array_mut().unwrap().push(a);
+        for id in 0..count { bytes.extend_from_slice(&(id as f32).to_le_bytes()); }
+    }
+    doc["buffers"][0]["byteLength"]=json!(bytes.len());
+    doc["animations"]=json!([{"samplers":[{"input":first,"output":first+1,"interpolation":mode}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}},{"sampler":0,"target":{"node":3,"path":"weights"}}]}]);
+    Parsed::built(Cow::Owned(doc.clone()),vec![inlay::chunk::Piece::Bytes(Cow::Owned(bytes))])
+}
+
+#[test]
+fn weight_keys_and_both_tangents_follow_mesh_slots_without_changing_shared_outputs() {
+    for mode in ["LINEAR","STEP","CUBICSPLINE"] {
+        let mut p = animated(mode);
+        let before = p.bin().whole().into_owned();
+        let original = p.animation_channels(0).unwrap()[0].output;
+        let values = p.accessor(original).unwrap().values().unwrap();
+        p.remap_animated_morph_targets(&[MorphRemap { mesh:0,keep:&[(1,"b"),(0,"a")] }]).unwrap();
+        assert!(p.bin().whole().starts_with(&before));
+        let channels = p.animation_channels(0).unwrap();
+        assert_eq!((channels[1].output,channels[0].interpolation),(original,mode));
+        let reordered = values.chunks_exact(2).flat_map(|x| [x[1],x[0]]).collect::<Vec<_>>();
+        assert_eq!(p.accessor(channels[0].output).unwrap().values().unwrap(),reordered);
+        p.remap_animated_morph_targets(&[MorphRemap { mesh:0,keep:&[(0,"b")] }]).unwrap();
+        let channels = p.animation_channels(0).unwrap();
+        assert_eq!(p.accessor(channels[0].output).unwrap().values().unwrap(),values[1..].iter().step_by(2).copied().collect::<Vec<_>>());
+        p.remap_animated_morph_targets(&[MorphRemap { mesh:0,keep:&[] }]).unwrap();
+        assert_eq!(p.animation_channels(0).unwrap().len(),1);
+        let before = p.to_bytes().unwrap();
+        assert!(p.remap_animated_morph_targets(&[MorphRemap { mesh:1,keep:&[] }]).is_err());
+        assert_eq!(p.to_bytes().unwrap(),before);
+    }
+}
+
+#[test]
+fn invalid_late_track_or_extension_cannot_commit_earlier_edits() {
+    for field in ["output","extensions"] {
+        let mut p = animated("LINEAR");
+        let mut bad = p.document()["animations"][0].clone();
+        bad["samplers"][0][field] = json!({});
+        p.document_mut()["animations"].as_array_mut().unwrap().push(bad);
+        let before = p.to_bytes().unwrap();
+        assert!(p.remap_animated_morph_targets(&[MorphRemap { mesh:0,keep:&[(1,"b")] }]).is_err());
+        assert_eq!(p.to_bytes().unwrap(),before);
+    }
+}
+
+#[test]
+fn shared_tracks_fork_once_and_reuse_outputs_across_clips() {
+    let mut p = animated("LINEAR");
+    let doc=p.document_mut();
+    let clip=&mut doc["animations"][0];
+    clip["samplers"][0]["extras"]=json!({"tag":"shared"});
+    clip["channels"].as_array_mut().unwrap().push(json!({"sampler":0,"target":{"node":1,"path":"weights"}}));
+    let second=clip.clone();
+    doc["animations"].as_array_mut().unwrap().push(second);
+    let count=doc["accessors"].as_array().unwrap().len();
+    p.remap_animated_morph_targets(&[MorphRemap { mesh:0,keep:&[(1,"b")] }]).unwrap();
+    assert_eq!(p.document()["accessors"].as_array().unwrap().len(),count+1);
+    for i in 0..2 {
+        let c=p.animation_channels(i).unwrap();
+        assert_eq!((c[0].sampler,c[1].sampler,c[2].sampler),(1,0,1));
+        assert_eq!(c[0].output,count);
+        let table=p.document()["animations"][i]["samplers"].as_array().unwrap();
+        assert_eq!(table.len(),2);
+        assert!(table.iter().all(|v| v["extras"]["tag"]=="shared"));
+    }
+}
+
+#[test]
+fn remapping_checks_the_clock_and_limits_all_new_outputs_together() {
+    let mut p=animated("LINEAR");
+    let edits=[MorphRemap { mesh:0,keep:&[(1,"b"),(0,"a")] }, MorphRemap { mesh:1,keep:&[(0,"a")] }];
+    let bytes=p.to_bytes().unwrap();
+    let mut tiny=Parsed::of_with_limits(&bytes,inlay::Limits { decoded_bytes:16,..Default::default() }).unwrap();
+    assert!(matches!(tiny.remap_animated_morph_targets(&edits),Err(ReadError::Limit { .. })));
+    assert_eq!(tiny.to_bytes().unwrap(),bytes);
+    let same=[MorphRemap { mesh:0,keep:&[(1,"b"),(0,"a")] }, MorphRemap { mesh:1,keep:&[(1,"y"),(0,"x")] }];
+    tiny.remap_animated_morph_targets(&same).unwrap();
+    let c=tiny.animation_channels(0).unwrap();
+    assert_eq!((c[0].sampler,c[1].sampler),(0,0));
+    assert_eq!(tiny.document()["animations"][0]["samplers"].as_array().unwrap().len(),1);
+    let clock=p.animation_channels(0).unwrap()[0].input;
+    p.document_mut()["accessors"][clock]["extensions"]=json!({});
+    let original=p.to_bytes().unwrap();
+    assert!(matches!(p.remap_animated_morph_targets(&edits),Err(ReadError::Unsupported(_))));
+    assert_eq!(p.to_bytes().unwrap(),original);
+    let mut both=Parsed::of(&bytes).unwrap();
+    both.remap_animated_morph_targets(&edits).unwrap();
+    let c=both.animation_channels(0).unwrap();
+    assert_eq!(both.accessor(c[0].output).unwrap().values().unwrap(),[1.,0.,3.,2.]);
+    assert_eq!(both.accessor(c[1].output).unwrap().values().unwrap(),[0.,2.]);
+}
+
+#[test]
+fn skipping_zero_displacements_preserves_the_original_bound_signs() {
+    for z in [0f32,-0.] {
+        let mut p=named();
+        let delta=[[z,-z,0.],[-z,z,-0.],[1.,0.,-1.]];
+        p.append_position_morph(0,"signed",0.,&delta).unwrap();
+        let a=p.document()["accessors"].as_array().unwrap().last().unwrap();
+        for k in 0..3 {
+            let v=delta.map(|row| row[k]);
+            let min=v.into_iter().fold(f32::INFINITY,f32::min);
+            let max=v.into_iter().fold(f32::NEG_INFINITY,f32::max);
+            assert_eq!((a["min"][k].as_f64().unwrap() as f32).to_bits(),min.to_bits());
+            assert_eq!((a["max"][k].as_f64().unwrap() as f32).to_bits(),max.to_bits());
+        }
+    }
+}

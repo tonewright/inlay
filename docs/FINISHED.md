@@ -1,6 +1,6 @@
 # Assemble and reuse a segmented GLB
 
-**Inlay 0.10 · 2026-12-28.** Combine meshes and write the same model repeatedly without joining the binary segments or serializing the JSON on every write.
+**Inlay 0.11 · 2026-12-28.** Combine meshes and write the same model repeatedly without joining the binary segments or serializing the JSON on every write.
 
 ## Build one mesh and write it twice
 

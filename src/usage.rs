@@ -3,10 +3,8 @@
 
 //! Core accessor references and logical counts. Neither walk reads the BIN.
 
-use crate::{ReadError, invalid, scene::{array,index}};
+use crate::{Result, invalid, document::{array,index}};
 use serde_json::Value;
-
-type Result<T> = std::result::Result<T, ReadError>;
 
 /// One core reference to an accessor. Semantics include custom attribute names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

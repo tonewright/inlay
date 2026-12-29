@@ -111,3 +111,23 @@ pub(crate) const JOINTS_U8_BYTES: usize = size_of::<[u8; 4]>();
 pub(crate) const JOINTS_U16_BYTES: usize = size_of::<[u16; 4]>();
 pub(crate) const WEIGHTS_BYTES: usize = size_of::<[f32; 4]>();
 pub(crate) const JOINT_CAPACITY: usize = u16::MAX as usize + 1;
+
+/// Index storage for a new morph. Existing accessors are never re-encoded.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub enum MorphIndices {
+    /// Preserve the original encoder and stable output hashes.
+    #[default]
+    U32,
+    /// Use one, two or four bytes per stored index.
+    Compact,
+}
+
+impl MorphIndices {
+    pub(crate) fn width(self, last: u32) -> u64 {
+        match self {
+            Self::Compact if last <= u8::MAX as u32 => 1,
+            Self::Compact if last <= u16::MAX as u32 => 2,
+            _ => 4,
+        }
+    }
+}

@@ -51,6 +51,9 @@ fn integers_and_indices_read_each_component_type_packed_or_strided_and_a_sparse_
     assert_eq!(integers(1), [[1, 2, 0, 0], [3, 4, 0, 0]]);
     assert_eq!(integers(2).concat(), wide);
     assert_eq!(integers(3), [[1, 2, 3, 4], [5, 6, 7, 8]]);
+    let mut truncated = [[0u32; 2]; 2];
+    Accessor::of(&document, &bin, 2).unwrap().integers(0..2, &mut truncated).unwrap();
+    assert_eq!(truncated, [[wide[0], wide[1]], [wide[4], wide[5]]]);
     let mut corners = [0u32; 6];
     Accessor::of(&document, &bin, 4).unwrap().index_range(2..8, &mut corners).unwrap();
     assert_eq!(corners, wide[2..]);
