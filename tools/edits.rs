@@ -39,6 +39,24 @@ impl Probe {
         println!("{name}\t{}",batch[3]);
     }
 
+    fn indices(&self, label:&str, data:&[u8], p:&Parsed<'_>, count:usize) {
+        let reader=inlay::GeometryReader::of(data).unwrap();
+        let indices=p.accessor(1).unwrap();
+        let expected:Vec<_>=(0..count as u32).collect();
+        let mut ids=vec![0;count];
+        indices.index_range(0..count,&mut ids).unwrap();
+        assert_eq!(ids,expected);
+        assert_eq!(p.triangle_indices(0,0).unwrap(),expected);
+        assert_eq!(reader.triangle_indices(0,0).unwrap(),expected);
+        ids.clear();
+        p.visit_indices(0,0,|v| { ids.extend_from_slice(v); Ok(()) }).unwrap();
+        assert_eq!(ids,expected);
+        self.measure(&format!("{label} range"),||indices.index_range(0..count,black_box(&mut ids)).unwrap());
+        self.measure(&format!("{label} parsed indices"),||p.triangle_indices(0,0).unwrap());
+        self.measure(&format!("{label} reader indices"),||reader.triangle_indices(0,0).unwrap());
+        self.measure(&format!("{label} visit indices"),||p.visit_indices(0,0,|v| { black_box(v); Ok(()) }).unwrap());
+    }
+
     fn parse(&mut self, label:&str, data:&[u8]) {
         self.bytes(data);
         let json=&data[inlay::json_chunk(data).unwrap()];
@@ -52,11 +70,14 @@ impl Probe {
 
 fn main() {
     let mut probe=Probe(std::env::args_os().nth(1).map(|p|File::create(p).unwrap()));
-    for stride in [12,32] {
-        let data=fixtures::sample(60_000,stride/4);
-        let label=format!("{stride} B stride");
-        probe.parse(&label,&data);
+    for (count,stride) in [(60_000,12),(60_000,32),(300,12),(90_000,12),
+                           (60_000,28),(60_000,36),(60_000,40),(60_000,44)] {
+        let data=fixtures::sample(count,stride/4);
         let p=Parsed::of(&data).unwrap();
+        let label=if count==60_000 {format!("{stride} B stride")} else {format!("{count} vertices")};
+        let primary=count==60_000 && matches!(stride,12|32);
+        if primary { probe.parse(&label,&data); } else { probe.bytes(&data); }
+        if matches!(stride,12|32) { probe.indices(&label,&data,&p,count); }
         let mut rows=p.positions(0).unwrap();
         for row in &mut rows { row[1]=0.5; }
         let write=||Parsed::of(&data).unwrap().positions_to_bytes(0,&rows).unwrap();
@@ -66,7 +87,7 @@ fn main() {
         let compare=||p.check_position_changes(&changed,0).unwrap();
         compare();
         probe.bytes(&out);
-        probe.measure(&format!("{label} parse + edit + output"),write);
+        if primary { probe.measure(&format!("{label} parse + edit + output"),write); }
         probe.measure(&format!("{label} compare"),compare);
     }
     for count in [1,400,4000] {

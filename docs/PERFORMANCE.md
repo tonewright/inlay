@@ -77,6 +77,12 @@ when comparing identical code. CI saves the report as `edits.md` in `geometry-me
 
 - **JSON** decodes the JSON chunk directly with serde_json. **Parse** opens the same
   bytes with `Parsed::of`. Both include dropping the decoded tree.
+- **Range** decodes into a reused slice. **Parsed indices** and **reader indices**
+  collect checked indices from open models. **Visit indices** consumes checked blocks
+  without collecting them. The 300- and 60,000-vertex fixtures use 16-bit indices.
+  The 90,000-vertex fixture uses 32-bit indices.
+- **Compare** checks an existing position edit. The 28-, 32-, 36-, 40- and 44-byte
+  fixtures cover gaps of 16 to 32 bytes between XYZ rows.
 - **Parse + edit** opens a GLB on every iteration. First and last edits change one
   vertex while preserving extrema. The stride fixtures change every Y coordinate.
 - **Borrow + edit all** starts with a finished `Glb` and cached JSON. Moving every Z
