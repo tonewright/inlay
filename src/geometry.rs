@@ -44,14 +44,43 @@ pub(crate) fn read_index_blocks<const N:usize>(a:&Accessor<'_>, vertices:usize, 
         _ => u32::MAX,
     };
     let limit = vertices.min(restart as usize) as u32;
+    use crate::accessor::PackedIndices;
+    let packed = a.packed_indices();
+    let invalid_word = |rows:&[u32]| rows.iter().fold(0, |bad, &id| bad | u32::from(id >= limit)) != 0;
     let mut ids = [0; N];
-    for start in (0..a.count()).step_by(ids.len()) {
-        let end = start.saturating_add(ids.len()).min(a.count());
-        let block = &mut ids[..end - start];
-        a.index_range(start..end, block)?;
-        // Reduce the common valid case without branching per corner. Locate errors only on failure.
-        if block.iter().fold(0, |bad, &id| bad | u32::from(id >= limit)) != 0
-            && let Some(i) = block.iter().position(|&id| id >= limit) {
+    for start in (0..a.count()).step_by(N) {
+        let end = start.saturating_add(N).min(a.count());
+        let dst = &mut ids[..end - start];
+        let mut bad = false;
+        // Check narrow indices while widening. Only scan for the first bad corner on error.
+        let block: &[u32] = match &packed {
+            Some(PackedIndices::Bytes(src)) => {
+                for (id,&v) in dst.iter_mut().zip(&src[start..end]) {
+                    bad |= v >= limit as u8;
+                    *id = u32::from(v);
+                }
+                dst
+            }
+            Some(PackedIndices::Shorts(src)) => {
+                for (id,&pair) in dst.iter_mut().zip(&src[start..end]) {
+                    let v = u16::from_le_bytes(pair);
+                    bad |= v >= limit as u16;
+                    *id = u32::from(v);
+                }
+                dst
+            }
+            Some(PackedIndices::Words(src)) => {
+                let rows = &src[start..end];
+                bad = invalid_word(rows);
+                rows
+            }
+            None => {
+                a.index_range(start..end, dst)?;
+                bad = invalid_word(dst);
+                dst
+            }
+        };
+        if bad && let Some(i) = block.iter().position(|&id| id >= limit) {
             return Err(invalid(path, format!("invalid vertex index at corner {}", start + i)));
         }
         visit(block)?;

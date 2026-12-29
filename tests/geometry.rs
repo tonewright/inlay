@@ -237,6 +237,45 @@ fn retained_geometry_reuses_checked_streams() {
 }
 
 #[test]
+fn sparse_indices_replace_restart_before_range_checks() {
+    let doc = json!({
+        "asset":{"version":"2.0"}, "buffers":[{"byteLength":14}],
+        "bufferViews":[{"buffer":0,"byteLength":6},
+            {"buffer":0,"byteOffset":8,"byteLength":1},
+            {"buffer":0,"byteOffset":12,"byteLength":2}],
+        "accessors":[{"componentType":5126,"type":"VEC3","count":3},
+            {"bufferView":0,"componentType":5123,"type":"SCALAR","count":3,
+             "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
+    });
+    let read = |value| {
+        let bytes = vec![2,0,255,255,0,0,0,0,1,0,0,0,value,0];
+        let file = Parsed::built(Cow::Borrowed(&doc),vec![inlay::chunk::Piece::Bytes(Cow::Owned(bytes))]);
+        file.triangle_indices(0,0)
+    };
+    assert_eq!(read(1).unwrap(),[2,1,0]);
+    assert!(matches!(read(3),Err(inlay::ReadError::Invalid{reason,..}) if reason=="invalid vertex index at corner 1"));
+}
+
+#[test]
+fn unaligned_word_indices_read_the_last_partial_block() {
+    let count = 1026;
+    let doc = json!({
+        "asset":{"version":"2.0"}, "buffers":[{"byteLength":count*4}],
+        "bufferViews":[{"buffer":0,"byteLength":count*4}],
+        "accessors":[{"componentType":5126,"type":"VEC3","count":100000},
+            {"bufferView":0,"componentType":5125,"type":"SCALAR","count":count}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]
+    });
+    let mut storage = vec![0u32;count+1];
+    let bytes = &mut bytemuck::cast_slice_mut::<_,u8>(&mut storage)[1..1+count*4];
+    let ids:Vec<u32> = (0..count as u32).map(|i| 70000+i).collect();
+    bytes.copy_from_slice(bytemuck::cast_slice(&ids));
+    let file = Parsed::built(Cow::Borrowed(&doc),vec![inlay::chunk::Piece::Bytes(Cow::Borrowed(bytes))]);
+    assert_eq!(file.triangle_indices(0,0).unwrap(),ids);
+}
+
+#[test]
 fn triangle_blocks_reject_restart_and_report_the_first_bad_corner() {
     for (width,component,restart) in [(1,5121,255u32),(2,5123,65535),(4,5125,u32::MAX)] {
         for (vertices,bad) in [(3,3),(u32::MAX,restart)] {

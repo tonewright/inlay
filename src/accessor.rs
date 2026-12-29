@@ -28,6 +28,12 @@ pub struct Accessor<'a> {
     sparse: Option<Sparse<'a>>,
 }
 
+pub(crate) enum PackedIndices<'a> {
+    Bytes(&'a [u8]),
+    Shorts(&'a [[u8;2]]),
+    Words(&'a [u32]),
+}
+
 struct Sparse<'a> {
     count: usize,
     indices: &'a [u8],
@@ -439,8 +445,19 @@ impl<'a> Accessor<'a> {
         matches!(self.component, UNSIGNED_BYTE | UNSIGNED_SHORT | UNSIGNED_INT)
     }
 
+    pub(crate) fn packed_indices(&self) -> Option<PackedIndices<'a>> {
+        if self.width != 1 || self.normalized || self.is_sparse() || !self.has_base() { return None; }
+        match (self.component, self.stride) {
+            (UNSIGNED_BYTE, 1) => Some(PackedIndices::Bytes(self.bytes)),
+            (UNSIGNED_SHORT, 2) => Some(PackedIndices::Shorts(self.bytes.as_chunks::<2>().0)),
+            (UNSIGNED_INT, 4) => bytemuck::try_cast_slice(self.bytes).ok().map(PackedIndices::Words),
+            _ => None,
+        }
+    }
+
     /// Read unsigned scalar indices into `out`, applying sparse overrides. The accessor must be
     /// unnormalized. The range must fit the accessor and match `out.len()`.
+    #[inline]
     pub fn index_range(&self, range: std::ops::Range<usize>, out: &mut [u32]) -> Result<(), ReadError> {
         if self.width != 1 || self.normalized {
             return Err(ReadError::Malformed("expected unnormalized scalar indices".into()));
