@@ -47,7 +47,7 @@ and commit `Cargo.lock` to keep the resolved revision.
 
 ```toml
 [dependencies]
-inlay = { git = "https://github.com/tonewright/inlay", branch = "main", version = "0.12" }
+inlay = { git = "https://github.com/tonewright/inlay", tag = "v0.12.0" }
 ```
 
 Set `default-features = false` to omit `Editable` and its sonic-rs dependency.
@@ -81,11 +81,10 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 
 ## Performance
 
-For 60,000 vertices split across 400 primitives, checking a position edit took
-**26.9% less time** in the initial 0.12 build than in 0.11 (median paired change).
-Reading 15,000 selected skin rows into caller buffers used **zero heap allocations**.
-See [measurements and fixtures](docs/BENCHMARKS.md#version-012) and
-[edits across 4,000 primitives](docs/BENCHMARKS.md#parsing-and-position-edits).
+On a 60,000-vertex mesh with a 32-byte stride, Inlay 0.12 checked position changes
+in **62.52 µs** and read triangle indices in **9.92 µs**. These operations took 67% and
+24% less time than in 0.11 on the same Linux runner. See the [version comparison](docs/BENCHMARKS.md#version-012)
+for results on other processors and [edits across 4,000 primitives](docs/BENCHMARKS.md#parsing-and-position-edits).
 
 ### Comparison with gltf-rs
 
@@ -94,20 +93,20 @@ sparse targets. Lower is faster.
 
 | Operation | Inlay 0.12 | gltf-rs 1.4.1 |
 | --- | ---: | ---: |
-| Parse JSON and rename a mesh | 4.16 | 9.37 |
-| Open and read positions | 86.57 | 372.95 |
-| Read positions from an open model | 76.25 | 357.35 |
-| Read indices from an open model | 13.41 | 98.33 |
-| Expand a sparse morph | 22.20 | 334.56 |
-| Assemble into a new vector | 461.10 | 449.83 |
-| Assemble into a reused vector | 89.47 | 87.78 |
-| Prepare an owned BIN and assemble | 745.35 | 1,209.16 |
+| Parse JSON and rename a mesh | 4.63 | 12.85 |
+| Open and read positions | 72.92 | 480.99 |
+| Read positions from an open model | 62.29 | 464.32 |
+| Read indices from an open model | 9.57 | 180.17 |
+| Expand a sparse morph | 11.95 | 443.91 |
+| Assemble into a new vector | 58.17 | 58.23 |
+| Assemble into a reused vector | 58.35 | 58.73 |
+| Prepare an owned BIN and assemble | 103.25 | 121.10 |
 
-Six paired runs on one logical CPU of a Windows i9-13900KF, Rust 1.95, with other builds
-active. The rename excludes serialization. Geometry reads use `GeometryReader`.
-Inlay took less time in one of six fresh assembly runs and two of six reused-buffer runs.
-Both libraries copy the borrowed BIN into the output. If you already own the BIN,
-`wrap_bin` can reuse its allocation. That path was faster in all six runs.
+These [Linux measurements](https://github.com/tonewright/inlay/actions/runs/52513862372)
+use Rust 1.95 and a shared AMD EPYC 9V74 runner. Each row shows the medians of 15 alternating
+batches per library. The rename excludes serialization. Geometry reads use `GeometryReader`.
+Both libraries copy a borrowed BIN into the output and took about the same time here.
+If you own the BIN, `wrap_bin` can reuse its allocation. Timings vary with hardware and allocator.
 
 [Reproduce the comparison](docs/PERFORMANCE.md#compare-with-gltf-rs) · [Version comparisons](docs/BENCHMARKS.md)
 

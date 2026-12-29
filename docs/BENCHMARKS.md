@@ -4,26 +4,31 @@
 
 ## Version 0.12
 
-Six paired Windows runs of the initial 0.12 build at `01310eb` against 0.11.0 at `76eb03e`, with default features disabled.
-The fixture has 60,000 vertices. The tests shared one release binary on one logical
-CPU of an i9-13900KF with Rust 1.95. Other builds were active. The times are separate
-medians in microseconds. The change is the median percentage across paired runs.
-The last column counts runs where 0.12 took longer.
+[Four paired runs](https://github.com/tonewright/inlay/actions/runs/52513862372) compared
+`67fd6cd` with 0.11.0 at `76eb03e` on a shared Linux EPYC 9V74 worker using Rust 1.95.
+Both builds shared a release binary with default features disabled. The fixture has 60,000
+vertices. Times are medians in microseconds. Change is the median of paired percentages.
 
-| Operation | 0.11 | 0.12 | Change | Slower runs |
-| --- | ---: | ---: | ---: | ---: |
-| Position edit preflight, 1 primitive | 0.71 | 0.77 | +5.0% | 5/6 |
-| Position edit preflight, 100 primitives | 60.14 | 47.04 | -24.0% | 0/6 |
-| Position edit preflight, 400 primitives | 249.70 | 171.37 | -26.9% | 1/6 |
-| Visit packed positions | 64.33 | 15.38 | -76.9% | 0/6 |
-| Visit strided positions | 95.39 | 56.92 | -42.1% | 0/6 |
-| Expand one sparse target, indexed reader | 54.81 | 40.89 | -21.5% | 0/6 |
-| Read one set of joints and weights | 483.83 | 427.21 | -17.8% | 1/6 |
-| Validate packed storage | 38.37 | 36.38 | -6.5% | 0/6 |
-| Read indices, strided fixture | 26.41 | 27.72 | +5.0% | 5/6 |
-| Assemble a fresh vector, packed fixture | 343.25 | 368.85 | +5.6% | 5/6 |
-| Assemble a fresh vector, strided fixture | 771.11 | 766.50 | +2.4% | 3/6 |
-| Reuse a vector, strided fixture | 113.39 | 111.29 | -1.3% | 2/6 |
+| Operation | 0.11 | 0.12 | Change |
+| --- | ---: | ---: | ---: |
+| Position edit preflight, 1 primitive | 0.5304 | 0.5071 | −5.0% |
+| Position edit preflight, 100 primitives | 42.05 | 32.72 | −22.3% |
+| Position edit preflight, 400 primitives | 174.92 | 144.37 | −18.0% |
+| Visit packed positions | 108.29 | 13.08 | −87.9% |
+| Visit positions, 32-byte stride | 133.85 | 47.61 | −64.4% |
+| Compare position edits, 32-byte stride | 189.83 | 62.52 | −67.1% |
+| Read indices from GeometryReader, 32-byte stride | 13.00 | 9.92 | −24.0% |
+| Read one set of joints and weights | 279.15 | 200.20 | −28.3% |
+| Parse, 32-byte stride | 25.53 | 25.71 | +0.8% |
+| Assemble a fresh vector, 32-byte stride | 58.81 | 58.80 | +0.0% |
+| Reuse a vector, 32-byte stride | 59.31 | 59.25 | −0.1% |
+
+[Separate builds on four Linux workers](https://github.com/tonewright/inlay/actions/runs/52512501976)
+showed how the same 32-byte comparison varied by CPU. Against 0.11 it took 70% less time
+on EPYC 7763, 67% less on EPYC 9V74, 0.3% less on Xeon 6973P-C and 1.3% more on Xeon 8573C.
+Against the previous 0.12 build at `bd5eaef`, Xeon 8573C took 5% longer.
+On [two Windows workers](https://github.com/tonewright/inlay/actions/runs/52513924514),
+comparisons at strides from 28 to 44 bytes stayed within 1.6% of that previous build.
 
 For 400 primitives, preflight used one fewer allocation and 9,600 fewer peak bytes.
 The visitor borrows aligned packed positions directly. For strided, unaligned or

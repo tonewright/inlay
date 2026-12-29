@@ -4,6 +4,9 @@
 
 ## 0.12.0
 
+Existing 0.11 calls keep their signatures. See [indexed reads](docs/STREAMS.md)
+for examples and [benchmarks](docs/BENCHMARKS.md#version-012) for performance by CPU.
+
 - Read selected integer rows or paired joint and weight streams into caller buffers with `gather_integers` and `gather_influences`.
 - Check numbered skin pairs with `influence_set_count`. Missing partners, gaps and malformed suffixes return errors.
 - Stream complete indexed or implicit faces with `triangles::Primitive::visit_triangles`. The caller supplies the vertex offset.
