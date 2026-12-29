@@ -4,9 +4,9 @@
 
 ## Library
 
-- Measure segmented files with many primitives on dedicated hardware. Track elapsed time and peak allocations separately.
-- Track the paired benchmark report across releases. Investigate repeatable slowdowns with byte-equivalent inputs.
-- Collect examples of incompatible API changes and migration costs before committing to a stable 1.0 API.
+- Track the [paired benchmarks](docs/BENCHMARKS.md#version-012) across releases. Repeat timing outliers on an idle host before setting thresholds.
+- Check whether updating thousands of accessor bounds can use less memory without changing untouched JSON or BIN bytes.
+- Test the [1.0 compatibility risks](RELEASING.md#before-committing-to-10) in small downstream crates before changing construction or ownership.
 
 ## Distribution
 

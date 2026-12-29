@@ -15,6 +15,17 @@
 | Estimate decoded size | Counts vertices, corners, attributes and targets per instance | Sets row costs, caps work and chooses a memory limit |
 | Write output | Emits headers, JSON, BIN data and padding | Flushes the writer, handles partial writes and replaces files |
 
+## Where to check counts
+
+Use [`instance_counts`](VALIDATION.md#handling-large-inputs) for scene-wide estimates.
+It counts each referencing node, including nodes outside the active scene. For a single
+mesh, sum the resolved primitives’ `count` and `corners` with checked arithmetic.
+Use the result to bound the arrays your application will allocate.
+
+When inspecting a skin, `checked_geometry()?.skins()?` reports the stored matrix count.
+`inverse_bind_matrices` returns the joint prefix, or `None` for implicit identities.
+Comparing the decoded length with the number of joints cannot detect extra stored rows.
+
 ## Before editing
 
 A mesh can pass geometry validation and still share its position accessor with another mesh.

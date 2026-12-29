@@ -9,6 +9,11 @@
 - Stream complete indexed or implicit faces with `triangles::Primitive::visit_triangles`. The caller supplies the vertex offset.
 - Borrow aligned position blocks during visits. Reduce preflight and validation allocations and skip a redundant zero fill when expanding sparse accessors.
 - Speed up `check_position_changes` for interleaved vertices with strides from 16 to 44 bytes. Every byte outside XYZ is still compared.
+- Allow the compiler to inline GLB parsing in downstream release builds.
+- Skip bounds work for unchanged packed position streams in multi-primitive meshes. Bitwise changes and nonfinite values are still checked.
+- Reject inconsistent triangle counts while preserving explicitly empty legacy index streams.
+- Report escaped custom attribute paths and identify the affected skin or texture field in edit and reference errors.
+- Compare parsing and edits in separate release builds with `tools/edits.py`, including meshes split across 4,000 BIN runs.
 - Compare version timings and heap usage with `tools/history.py --report`. The report includes both fresh and reused assembly.
 
 ## 0.11.0

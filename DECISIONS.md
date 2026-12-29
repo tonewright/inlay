@@ -23,5 +23,5 @@
 - [Module responsibilities](docs/BOUNDARIES.md#code-organization)
 - [Contribution and verification](CONTRIBUTING.md)
 - [Dependency choices](docs/DEPENDENCIES.md) and [source credits](docs/PROVENANCE.md)
-- [Compatibility and releases](RELEASING.md)
+- [API stability review](RELEASING.md#api-review-for-012) and [release checks](RELEASING.md)
 - [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md)

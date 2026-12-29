@@ -4,7 +4,7 @@
 
 ## Version 0.12
 
-Six paired Windows runs against 0.11.0 at `76eb03e`, with default features disabled.
+Six paired Windows runs of the initial 0.12 build at `01310eb` against 0.11.0 at `76eb03e`, with default features disabled.
 The fixture has 60,000 vertices. The tests shared one release binary on one logical
 CPU of an i9-13900KF with Rust 1.95. Other builds were active. The times are separate
 medians in microseconds. The change is the median percentage across paired runs.
@@ -43,6 +43,35 @@ Two meshes shared a 1,000-key cubic weight sampler with 32 targets. Parsing and
 remapping took 56.69 µs when both meshes kept the same two slots and
 77.75 µs when the second mesh kept a different selection.
 The shared case used 482,712 peak live bytes, including the parsed model.
+
+### Parsing and position edits
+
+[Three Linux workers](https://github.com/tonewright/inlay/actions/runs/52507014557)
+ran six pairs each against 0.11.0. The candidate used the library sources at `56c10f6`.
+Each column shows the median paired change on one shared worker. Negative means faster.
+The [standalone builds](PERFORMANCE.md#isolate-parsing-and-edit-costs) used Rust 1.95
+and verified 20,950,440 bytes of synthetic inputs and outputs before timing.
+
+| 60,000 vertices | Xeon 8370C | Xeon 6973P-C | EPYC 9V74 |
+| --- | ---: | ---: | ---: |
+| Parse, 32-byte stride | -2.2% | -3.4% | -2.1% |
+| Parse, edit and write, 32-byte stride | -2.0% | -0.9% | -0.8% |
+| Parse, change last vertex and write, 1 primitive | -4.5% | +2.2% | -1.4% |
+| Parse, change last vertex and write, 400 primitives | -35.8% | -29.9% | -33.6% |
+| Parse, 4,000 primitives | +2.2% | -3.7% | +1.2% |
+| Parse, change last vertex and write, 4,000 primitives | -9.3% | -5.6% | -8.6% |
+| Preflight, 4,000 primitives in 4,000 BIN runs | -13.3% | -9.6% | -17.4% |
+| Borrow, edit all and write, 4,000 primitives in 4,000 BIN runs | -4.9% | -3.5% | -0.2% |
+
+[Inlining the parser](https://github.com/tonewright/inlay/actions/runs/52505905179)
+alone cut median parse time for the 32-byte fixture by 5.9–6.7% across three workers.
+The probe grew by 1,424 bytes. At 4,000 primitives even the direct JSON control varied
+between builds. Small timing differences on shared workers are inconclusive.
+
+A single edit skips bounds calculations for unchanged packed primitives. Changing
+every vertex still updates every bound. With 4,000 primitives, splitting one BIN run
+into 4,000 raised peak live heap from 14,405,693 to 14,565,693 bytes for vector output.
+Both made 96,064 allocations. Streaming the split model to a sink peaked at 13,519,789 bytes.
 
 ## Version 0.11
 

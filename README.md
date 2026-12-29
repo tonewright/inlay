@@ -82,8 +82,10 @@ From a checkout, run `cargo run --locked --example workflows` to try the
 ## Performance
 
 For 60,000 vertices split across 400 primitives, checking a position edit took
-**26.9% less time** in 0.12 than in 0.11 (median paired change). Reading 15,000 selected skin rows into
-caller buffers used **zero heap allocations**. See [measurements and fixtures](docs/BENCHMARKS.md#version-012).
+**26.9% less time** in the initial 0.12 build than in 0.11 (median paired change).
+Reading 15,000 selected skin rows into caller buffers used **zero heap allocations**.
+See [measurements and fixtures](docs/BENCHMARKS.md#version-012) and
+[edits across 4,000 primitives](docs/BENCHMARKS.md#parsing-and-position-edits).
 
 ### Comparison with gltf-rs
 
@@ -111,4 +113,4 @@ Both libraries copy the borrowed BIN into the output. If you already own the BIN
 
 ## Project
 
-[Scope](docs/BOUNDARIES.md) · [Changelog](CHANGELOG.md) · [Roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md) · [Contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) · [Security](https://github.com/tonewright/inlay/blob/main/SECURITY.md) · [Source credits](docs/PROVENANCE.md) · [GPL-3.0-or-later](LICENSE)
+[Scope](docs/BOUNDARIES.md) · [Compatibility](https://github.com/tonewright/inlay/blob/main/RELEASING.md#compatibility) · [Changelog](CHANGELOG.md) · [Roadmap](https://github.com/tonewright/inlay/blob/main/ROADMAP.md) · [Contributing](https://github.com/tonewright/inlay/blob/main/CONTRIBUTING.md) · [Security](https://github.com/tonewright/inlay/blob/main/SECURITY.md) · [Source credits](docs/PROVENANCE.md) · [GPL-3.0-or-later](LICENSE)
