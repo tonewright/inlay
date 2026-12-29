@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::geometry::{XYZ_BLOCK_ROWS, PAIR_BLOCK_ROWS};
-use crate::format::{FLOAT, F32_VEC3_BYTES};
+use super::geometry::{XYZ_BLOCK_ROWS, PAIR_BLOCK_ROWS};
+use crate::model::format::{FLOAT, F32_VEC3_BYTES};
 use crate::{Accessor, Result, invalid};
 use std::ops::Range;
 

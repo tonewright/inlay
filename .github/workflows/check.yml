@@ -123,12 +123,12 @@ jobs:
           echo "3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b  $RUNNER_TEMP/$file" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" cargo-semver-checks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Check both supported APIs against the 0.11 release
+      - name: Check both supported APIs against the 0.12.0 release
         env:
-          BASE: 76eb03ea307b6ff77ed3daee456661ffcf11498d
+          BASE: 330f14a77d6b1afff0405f419dbed238ffb3af9f
         run: |
-          cargo semver-checks --baseline-rev "$BASE" --release-type minor --all-features
-          cargo semver-checks --baseline-rev "$BASE" --release-type minor --only-explicit-features
+          cargo semver-checks --baseline-rev "$BASE" --release-type patch --all-features
+          cargo semver-checks --baseline-rev "$BASE" --release-type patch --only-explicit-features
 
   measurements:
     runs-on: ubuntu-24.04
@@ -148,7 +148,7 @@ jobs:
           cargo bench --manifest-path tools/comparison/Cargo.toml --locked --bench geometry | tee target/metrics/comparison.txt
           cargo bench --locked --no-default-features --bench scaling | tee target/metrics/scaling.txt
           cargo bench --locked --bench allocations | tee target/metrics/heap.txt
-          python3 tools/history.py --baseline 0.11 --runs 4 --report target/metrics/paired.md > target/metrics/paired.txt
+          python3 tools/history.py --baseline 0.12 --runs 4 --report target/metrics/paired.md > target/metrics/paired.txt
           cat target/metrics/paired.md >> "$GITHUB_STEP_SUMMARY"
           python3 tools/history.py --runs 1 | tee target/metrics/history.txt
           python3 tools/edits.py --runs 4 | tee target/metrics/edits.md

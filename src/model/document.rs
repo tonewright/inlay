@@ -20,7 +20,7 @@ pub(crate) fn index(v: &Value, size: usize, path: impl ToString) -> Result<usize
 }
 
 pub(crate) fn number(v: &Value, what: &str) -> Result<usize> {
-    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} is not a number")))
+    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| ReadError::Malformed(format!("{what} must be a nonnegative integer")))
 }
 
 pub(crate) fn byte_field(value: &Value, key: &str) -> Result<usize> {

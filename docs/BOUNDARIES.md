@@ -41,16 +41,19 @@ and [editing guarantees](FORMAT.md#editing-and-fidelity) for the bytes each oper
 
 ## Code organization
 
-| Responsibility | Owner |
+Use `src/lib.rs` to find public exports. The internal directories group code by operation.
+
+| Location under `src/` | Responsibility |
 | --- | --- |
-| GLB headers, chunk lengths and padding | `glb` reads and writes the frame. `chunk` provides contiguous and segmented BIN views. |
-| Document fields and storage layout | `document` checks JSON fields and the embedded buffer declaration. `layout` resolves ranges and alignment. |
-| Geometry reads | `Accessor` decodes one stream. `geometry` combines streams for both `GeometryReader` and `Parsed`. |
-| Validation | `validate` builds a `CheckedGeometry` index only after checking storage, meshes and the node hierarchy. |
-| Assembly | `Bin` owns the view and accessor tables and relocates references. `Payload` holds just the bytes. `Glb` caches the finished JSON. |
-| Edits | `Parsed` owns cache invalidation and appends staged streams. A BIN-only edit retains the original JSON spelling. |
-| Shared storage | `lane` checks for overlaps. Each editor decides which references it can safely change. |
-| Morph remapping | `remap` selects slots and stages changes to checked animation channels. Equivalent slot orders can share an output stream. |
+| `error.rs` | `ReadError`, JSON context and single-line display. The application owns logging. |
+| `glb.rs`, `chunk.rs` | Frame lengths and padding, contiguous and segmented BIN views. |
+| `model/` | Document fields, component types, animation layouts, byte ranges and resource limits. |
+| `accessor/` | Resolve a stream, decode contiguous ranges and gather selected rows. |
+| `bin/` | Build and align streams, append animation data and rebase references. `Payload` owns the segments. |
+| `parsed.rs`, `finish.rs`, `editable.rs` | Parsed documents, immutable output with cached JSON and optional JSON editing. |
+| `read/`, `triangles.rs` | Geometry, scene and animation reads. `GeometryReader` and `Parsed` share decoding in `read/geometry.rs`. |
+| `validate/` | Storage, geometry, hierarchy and reference checks. `CheckedGeometry` retains resolved accessors. |
+| `edit/` | Position, skin, row and morph edits, mesh copying and shared storage checks. `lane.rs` checks overlaps. |
 
 The public entry points are [listed by task](../README.md). Edit plans and storage indexes are private to the operation.
 

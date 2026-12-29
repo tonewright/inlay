@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use serde_json::{Value,json};
-use crate::{Accessor, Bin, Parsed, ReadError, invalid, document::{array, index}};
+use crate::{Accessor, Bin, Parsed, ReadError, invalid, model::document::{array, index}};
 
 /// Checked references for copying one mesh into a mesh-local [Bin].
 /// Borrows the source JSON and view bytes. No vertex or index arrays are expanded.
@@ -47,9 +47,9 @@ impl Parsed<'_> {
             let std::collections::hash_map::Entry::Vacant(slot) = plan.ids.entry(at) else { return Ok(()) };
             slot.insert(plan.accessors.len());
             let a = &table[at];
-            if crate::layout::extended(a) { return Err(ReadError::Unsupported(format!("extended accessor {at}"))); }
+            if crate::model::layout::extended(a) { return Err(ReadError::Unsupported(format!("extended accessor {at}"))); }
             Accessor::of(doc, bytes, at)?;
-            crate::layout::validate_layout(doc, a, "/accessors")?;
+            crate::model::layout::validate_layout(doc, a, "/accessors")?;
             plan.accessors.push(a);
             for field in [a, &a["sparse"]["indices"], &a["sparse"]["values"]] {
                 let Some(v) = field.get("bufferView") else { continue };

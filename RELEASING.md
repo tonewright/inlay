@@ -18,7 +18,7 @@ continues to apply. Keep GPL-3.0-or-later unless an appropriate rights review su
 
 Compared with 0.11, 0.12 adds six functions and methods. No existing public function
 signature changed. The default `editable` feature, dependency versions and minimum Rust
-version are unchanged. CI checks the default and minimal APIs against the 0.11 release.
+version are unchanged. For 0.12.1, CI checks both feature configurations against 0.12.0 with patch compatibility rules.
 
 | Addition | Caller responsibility |
 | --- | --- |

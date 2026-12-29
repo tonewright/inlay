@@ -3,9 +3,9 @@
 
 //! Read mesh attributes, triangle indices and skin influences.
 
-use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_VEC3_BYTES, F32_MAT4_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, mode};
+use crate::model::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, F32_VEC3_BYTES, F32_MAT4_BYTES, JOINTS_U16_BYTES, WEIGHTS_BYTES, mode};
 use crate::{Accessor, Parsed, ReadError, Result, DEFAULT_DECODE_BYTES, budget, invalid};
-use crate::document::number;
+use crate::model::document::number;
 
 pub(crate) const XYZ_BLOCK_ROWS: usize = 512;
 pub(crate) const PAIR_BLOCK_ROWS: usize = 256;
@@ -187,7 +187,7 @@ impl Parsed<'_> {
     pub fn positions(&self, mesh: usize) -> Result<Vec<[f32; 3]>> {
         let primitives = self.position_primitives(mesh)?;
         decode_positions(primitives.len(), |i| {
-            self.accessor(crate::document::attribute_id(&primitives[i], "POSITION")?)
+            self.accessor(crate::model::document::attribute_id(&primitives[i], "POSITION")?)
         })
     }
 
@@ -214,7 +214,7 @@ impl Parsed<'_> {
         if p.get("mode").is_some_and(|v| v != mode::TRIANGLES) || !a.count().is_multiple_of(3) {
             return Err(invalid(path, "expected complete triangles"));
         }
-        let vertices = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
+        let vertices = self.accessor(crate::model::document::attribute_id(p, "POSITION")?)?.count();
         Ok((a, vertices))
     }
 
@@ -230,7 +230,7 @@ impl Parsed<'_> {
     fn influence_streams(&self, mesh: usize, primitive: usize, set: usize)
         -> Result<(Accessor<'_>, Accessor<'_>, usize)> {
         let p = &self.document()["meshes"][mesh]["primitives"][primitive];
-        let stream = |name: &str| self.accessor(crate::document::attribute_id(p, name)?);
+        let stream = |name: &str| self.accessor(crate::model::document::attribute_id(p, name)?);
         let joints = stream(&format!("JOINTS_{set}"))?;
         let weights = stream(&format!("WEIGHTS_{set}"))?;
         Ok((joints, weights, stream("POSITION")?.count()))

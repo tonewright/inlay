@@ -1,74 +1,10 @@
 // SPDX-FileCopyrightText: 2026 stringwright
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::format::{BYTE, UNSIGNED_BYTE, SHORT, UNSIGNED_SHORT, FLOAT};
-use crate::{Bin, Component, Dimensions, Parsed, ReadError, Result, invalid, document::{array,index}};
-use serde_json::{Value,json};
-use std::collections::{BTreeMap,BTreeSet};
-
-fn bad() -> ReadError { invalid("/animations/samplers","invalid clock, interpolation, layout or key count") }
-
-/// glTF interpolation record layout. Evaluation belongs to the caller.
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub enum Interpolation {
-    /// Hold a value until the next sample.
-    Step,
-    /// One value per sample.
-    Linear,
-    /// Incoming tangent, value, outgoing tangent per sample.
-    CubicSpline,
-}
-
-impl Interpolation {
-    /// glTF JSON spelling.
-    pub fn as_str(self) -> &'static str {
-        match self { Self::Step=>"STEP", Self::Linear=>"LINEAR", Self::CubicSpline=>"CUBICSPLINE" }
-    }
-    pub(crate) fn read(s:&Value) -> Result<Self> {
-        match s.get("interpolation").map_or(Some("LINEAR"),Value::as_str) {
-            Some("STEP")=>Ok(Self::Step), Some("LINEAR")=>Ok(Self::Linear),
-            Some("CUBICSPLINE")=>Ok(Self::CubicSpline), _=>Err(bad()),
-        }
-    }
-    pub(crate) fn rows(self) -> usize { if self==Self::CubicSpline {3} else {1} }
-}
-
-/// Target property and number of morph weights per key where applicable.
-#[derive(Clone,Copy,Debug,Eq,PartialEq)]
-pub enum Property {
-    /// Three coordinates.
-    Translation,
-    /// Four quaternion components in XYZW order.
-    Rotation,
-    /// Three scale factors.
-    Scale,
-    /// This many scalar weights per key.
-    Weights(usize),
-}
-
-impl Property {
-    /// Parse a node transform path. Morph weights need an explicit lane count.
-    pub fn transform(path:&str) -> Option<Self> {
-        match path {
-            "translation"=>Some(Self::Translation), "rotation"=>Some(Self::Rotation),
-            "scale"=>Some(Self::Scale), _=>None,
-        }
-    }
-
-    pub(crate) fn accepts(self,component:u64,normalized:bool) -> bool {
-        component==FLOAT || (normalized && matches!(self,Self::Weights(_)|Self::Rotation)
-            && matches!(component, BYTE | UNSIGNED_BYTE | SHORT | UNSIGNED_SHORT))
-    }
-
-    pub(crate) fn layout(self) -> (&'static str,Dimensions,usize) {
-        match self {
-            Self::Translation=>("translation",Dimensions::Vec3,1),
-            Self::Rotation=>("rotation",Dimensions::Vec4,1),
-            Self::Scale=>("scale",Dimensions::Vec3,1),
-            Self::Weights(n)=>("weights",Dimensions::Scalar,n),
-        }
-    }
-}
+use crate::model::{document::{array, index}, format::FLOAT};
+use crate::{Interpolation, Parsed, Property, Result, invalid};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A decoded key. Tangents are present only for cubic tracks.
 pub struct Key<'a> {
@@ -115,8 +51,10 @@ impl<'a> Track<'a> {
     /// Find the preceding or exact key in logarithmic time, clamping to the endpoints.
     /// Rejects unordered clocks and nonfinite queries. No pose interpolation is performed.
     pub fn key_at(self, seconds:f32) -> Result<Key<'a>> {
-        if !self.ordered || !seconds.is_finite() { return Err(bad()); }
-        self.key(self.times.partition_point(|&v|v<=seconds).saturating_sub(1)).ok_or_else(bad)
+        if !self.ordered { return Err(invalid("/input", "key lookup requires strictly increasing times")); }
+        if !seconds.is_finite() { return Err(invalid("", "query time must be finite")); }
+        self.key(self.times.partition_point(|&v|v<=seconds).saturating_sub(1))
+            .ok_or_else(|| invalid("/input", "expected at least one key"))
     }
 }
 
@@ -140,7 +78,7 @@ impl Parsed<'_> {
     /// Individual accessor limits also apply. No arrays are decoded until [Samplers::load_clock] or [Samplers::load].
     pub fn samplers(&self, animation:usize, bytes:usize) -> Result<Samplers<'_>> {
         let sources=array(&self.document()["animations"][animation],"samplers")?;
-        if sources.is_empty() {return Err(bad());}
+        if sources.is_empty() { return Err(invalid(format!("/animations/{animation}/samplers"), "expected at least one sampler")); }
         Ok(Samplers {file:self,sources,inputs:BTreeMap::new(),layouts:BTreeMap::new(),streams:BTreeMap::new(),
             ordered:BTreeMap::new(),remaining:bytes})
     }
@@ -153,7 +91,9 @@ impl Samplers<'_> {
             let width=a.width();
             crate::budget(a.count(),width*4,self.remaining)?;
             let values=a.values()?;
-            if !values.iter().all(|v|v.is_finite()) {return Err(bad());}
+            if !values.iter().all(|v| v.is_finite()) {
+                return Err(invalid(format!("/accessors/{id}"), "nonfinite animation value"));
+            }
             slot.insert(Stream {values,width,component:a.component_type(),normalized:a.normalized()});
             self.remaining-=a.count()*width*4;
         }
@@ -163,12 +103,14 @@ impl Samplers<'_> {
     /// Cache only the input clock. Unselected output streams consume no budget.
     pub fn load_clock(&mut self, sampler:usize) -> Result<()> {
         if self.inputs.contains_key(&sampler) {return Ok(());}
-        let s=self.sources.get(sampler).ok_or_else(bad)?;
+        let s=self.sources.get(sampler).ok_or_else(|| invalid(format!("/samplers/{sampler}"), "missing sampler"))?;
         let n=array(self.file.document(),"accessors")?.len();
-        let input=index(&s["input"],n,"/animations/samplers/input")?;
+        let input=index(&s["input"],n,format_args!("/samplers/{sampler}/input"))?;
         self.resolve(input)?;
         let clock=&self.streams[&input];
-        if clock.width!=1 || clock.component!=FLOAT { return Err(bad()); }
+        if clock.width != 1 || clock.component != FLOAT {
+            return Err(invalid(format!("/samplers/{sampler}/input"), "expected float32 SCALAR key times"));
+        }
         self.ordered.entry(input).or_insert_with(||clock.values[0]>=0. && clock.values.windows(2).all(|p|p[0]<p[1]));
         self.inputs.insert(sampler,input);
         Ok(())
@@ -182,8 +124,8 @@ impl Samplers<'_> {
         self.load_clock(sampler)?;
         let s=&self.sources[sampler];
         let n=array(self.file.document(),"accessors")?.len();
-        let output=index(&s["output"],n,"/animations/samplers/output")?;
-        let interpolation=Interpolation::read(s)?;
+        let output=index(&s["output"],n,format_args!("/samplers/{sampler}/output"))?;
+        let interpolation = Interpolation::read(s, format_args!("/samplers/{sampler}/interpolation"))?;
         self.resolve(output)?;
         self.layouts.insert(sampler,Layout {input:self.inputs[&sampler],output,interpolation});
         Ok(())
@@ -194,7 +136,8 @@ impl Samplers<'_> {
 
     /// Borrow a loaded sampler's time stream in file order, including legacy unordered clocks.
     pub fn times(&self, sampler:usize) -> Result<&[f32]> {
-        let input=self.inputs.get(&sampler).ok_or_else(bad)?;
+        let input = self.inputs.get(&sampler)
+            .ok_or_else(|| invalid(format!("/samplers/{sampler}/input"), "clock has not been loaded"))?;
         Ok(&self.streams[input].values)
     }
 
@@ -202,55 +145,15 @@ impl Samplers<'_> {
     /// Legacy unordered clocks can be iterated in storage order but cannot use [Track::key_at].
     pub fn track(&self, sampler:usize, property:Property) -> Result<Track<'_>> {
         let times=self.times(sampler)?;
-        let layout=self.layouts.get(&sampler).ok_or_else(bad)?;
+        let output_error = |reason| invalid(format!("/samplers/{sampler}/output"), reason);
+        let layout = self.layouts.get(&sampler).ok_or_else(|| output_error("output has not been loaded"))?;
         let stream=&self.streams[&layout.output];
         let (_,kind,lanes)=property.layout();
-        let width=kind.width().checked_mul(lanes).ok_or_else(bad)?;
+        let width=kind.width().checked_mul(lanes).ok_or_else(|| output_error("key width overflow"))?;
         if stream.width!=kind.width() || !property.accepts(stream.component,stream.normalized) ||
             times.len().checked_mul(width).and_then(|n|n.checked_mul(layout.interpolation.rows()))!=Some(stream.values.len()) {
-            return Err(bad());
+            return Err(output_error("accessor format or count does not match the key layout"));
         }
         Ok(Track {times,values:&stream.values,interpolation:layout.interpolation,width,ordered:self.ordered[&layout.input]})
-    }
-}
-
-/// A float32 channel for [Bin::animation]. Supply cubic rows in tangent, value, tangent order.
-pub struct AnimationChannel<'a> {
-    /// Target node index. The caller supplies the corresponding node table.
-    pub node:usize,
-    /// Property and output shape.
-    pub property:Property,
-    /// Key record layout.
-    pub interpolation:Interpolation,
-    /// Packed components in glTF order.
-    pub values:&'a [f32],
-}
-
-impl Bin<'_> {
-    /// Append an animation with one shared clock, returning its JSON object.
-    /// Rejects duplicate targets, unordered or negative times, nonfinite floats and wrong counts.
-    /// Errors leave the builder untouched. Check node references on the finished document.
-    pub fn animation(&mut self, name:&str, times:&[f32], tracks:&[AnimationChannel<'_>]) -> Result<Value> {
-        if times.is_empty() || tracks.is_empty() || times[0]<0. || times.windows(2).any(|p|p[0]>=p[1]) {return Err(bad());}
-        let mut part=Bin::default();
-        let base=self.accessors().len();
-        let clock=part.view_f32(times.len(),None,|out|out.copy_from_slice(times))?;
-        let clock=part.accessor(clock,Component::F32,Dimensions::Scalar,times.len(),0)?;
-        part.bound(clock,&times[..1],&times[times.len()-1..])?;
-        let mut used=BTreeSet::new();
-        let mut samplers=Vec::new();
-        let mut channels=Vec::new();
-        for t in tracks {
-            let (path,kind,lanes)=t.property.layout();
-            let count=times.len().checked_mul(t.interpolation.rows()).and_then(|n|n.checked_mul(lanes)).ok_or_else(bad)?;
-            if count==0 || count.checked_mul(kind.width())!=Some(t.values.len()) || t.node>u32::MAX as usize ||
-                !used.insert((t.node,path)) {return Err(bad());}
-            let v=part.view_f32(t.values.len(),None,|out|out.copy_from_slice(t.values))?;
-            let output=part.accessor(v,Component::F32,kind,count,0)?;
-            channels.push(json!({"sampler":samplers.len(),"target":{"path":path,"node":t.node}}));
-            samplers.push(json!({"input":base+clock,"output":base+output,"interpolation":t.interpolation.as_str()}));
-        }
-        self.append(part)?;
-        Ok(json!({"name":name,"samplers":samplers,"channels":channels}))
     }
 }

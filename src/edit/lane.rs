@@ -5,14 +5,14 @@
 
 use std::ops::Range;
 use serde_json::Value;
-use crate::{ReadError, Result, invalid, document::{array, byte_field}};
+use crate::{ReadError, Result, invalid, model::document::{array, byte_field}};
 
-pub(crate) struct Span {
-    pub(crate) accessor: usize,
-    pub(crate) view: usize,
-    pub(crate) bytes: Range<usize>,
-    pub(crate) stride: usize,
-    pub(crate) count: usize,
+pub(super) struct Span {
+    pub(super) accessor: usize,
+    pub(super) view: usize,
+    pub(super) bytes: Range<usize>,
+    pub(super) stride: usize,
+    pub(super) count: usize,
 }
 
 fn items(v: &Value) -> impl Iterator<Item = &Value> {
@@ -24,22 +24,22 @@ fn refers(v: &Value, id: usize) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct View {
-    pub(crate) shared: bool,
+pub(super) struct View {
+    pub(super) shared: bool,
     image: bool,
     first: Option<usize>,
     other: Vec<usize>,
-    pub(crate) sparse: usize,
+    pub(super) sparse: usize,
 }
 
 impl View {
-    pub(crate) fn rows(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn rows(&self) -> impl Iterator<Item = usize> + '_ {
         self.first.into_iter().chain(self.other.iter().copied())
     }
 }
 
-pub(crate) struct Storage {
-    pub(crate) views: Vec<View>,
+pub(super) struct Storage {
+    pub(super) views: Vec<View>,
     ranges: Vec<Prefix>,
 }
 
@@ -51,15 +51,15 @@ struct Prefix {
 }
 
 impl Storage {
-    pub(crate) fn new(doc: &Value, bin: usize) -> Result<Self> {
+    pub(super) fn new(doc: &Value, bin: usize) -> Result<Self> {
         let table = array(doc, "bufferViews")?;
         let accessors = array(doc, "accessors")?;
         let mut views: Vec<_> = (0..table.len()).map(|_| View::default()).collect();
         let mut ranges = Vec::with_capacity(table.len());
-        let declared = crate::layout::declared(doc,bin)?;
+        let declared = crate::model::layout::declared(doc,bin)?;
         for (i, v) in table.iter().enumerate() {
             if v.get("extensions").is_some() { return Err(invalid("/bufferViews","extended storage")); }
-            let r = crate::layout::View::extent(v,i,declared)?;
+            let r = crate::model::layout::View::extent(v,i,declared)?;
             ranges.push(Prefix {start:r.start,end:r.end,id:i,second:0});
         }
         ranges.sort_unstable_by_key(|r| (r.start,r.end,r.id));
@@ -81,7 +81,7 @@ impl Storage {
             *r = Prefix { start, end: longest.0, id: longest.1, second };
         }
         let view = |v:&Value| -> Result<usize> {
-            crate::document::index(&v["bufferView"], table.len(), "/bufferViews")
+            crate::model::document::index(&v["bufferView"], table.len(), "/bufferViews")
         };
         for image in array(doc, "images")? {
             if image.get("bufferView").is_some() { let v = &mut views[view(image)?]; v.image = true; v.shared = true; }
@@ -106,13 +106,13 @@ impl Storage {
     }
 }
 
-pub(crate) struct Exclusive {
+pub(super) struct Exclusive {
     storage: Storage,
     uses: Vec<u8>,
 }
 
 impl Exclusive {
-    pub(crate) fn new(doc: &Value, bin: usize) -> Result<Self> {
+    pub(super) fn new(doc: &Value, bin: usize) -> Result<Self> {
         let mut uses = vec![0u8; array(doc, "accessors")?.len()];
         crate::accessor_uses(doc, |id, _| {
             uses[id] = uses[id].saturating_add(1);
@@ -121,7 +121,7 @@ impl Exclusive {
         Ok(Self { storage: Storage::new(doc, bin)?, uses })
     }
 
-    pub(crate) fn check(&self, span: &Span, size: usize, subject: &str, doc: &Value) -> Result<()> {
+    pub(super) fn check(&self, span: &Span, size: usize, subject: &str, doc: &Value) -> Result<()> {
         let v = &self.storage.views[span.view];
         if self.uses[span.accessor] != 1 || v.image || v.sparse != 0 || (v.shared && self.storage.overlaps(span)) {
             return Err(ReadError::Unsupported(format!("shared {subject} storage")));
@@ -134,7 +134,7 @@ impl Exclusive {
 }
 
 impl Span {
-    pub(crate) fn exclusive(&self, size: usize, subject: &str, doc: &Value, bin: usize) -> Result<()> {
+    pub(super) fn exclusive(&self, size: usize, subject: &str, doc: &Value, bin: usize) -> Result<()> {
         let alias = || ReadError::Unsupported(format!("shared {subject} storage"));
         let mut uses = 0usize;
         crate::accessor_uses(doc, |id, _| {
@@ -144,10 +144,10 @@ impl Span {
         if uses != 1 || items(&doc["images"]).any(|i| refers(&i["bufferView"], self.view)) {
             return Err(alias());
         }
-        let declared = crate::layout::declared(doc,bin)?;
+        let declared = crate::model::layout::declared(doc,bin)?;
         for (i, v) in items(&doc["bufferViews"]).enumerate() {
             if i == self.view { continue; }
-            let other = crate::layout::View::extent(v,i,declared)?;
+            let other = crate::model::layout::View::extent(v,i,declared)?;
             if other.start < self.bytes.end && other.end > self.bytes.start { return Err(alias()); }
         }
         for (i, a) in items(&doc["accessors"]).enumerate() {
@@ -165,7 +165,7 @@ impl Span {
         // Disjoint lanes in a single interleaved record may share a view.
         let view = &doc["bufferViews"][self.view];
         if view.get("byteStride").is_none() { return Err(alias()); }
-        let width = crate::layout::element_size(a)?;
+        let width = crate::model::layout::element_size(a)?;
         if !disjoint_lanes(&doc["accessors"][self.accessor], size, a, width, self.stride)? {
             return Err(alias());
         }
@@ -173,7 +173,7 @@ impl Span {
     }
 }
 
-pub(crate) fn editable(doc: &Value, mesh: Option<usize>) -> Result<()> {
+pub(super) fn editable(doc: &Value, mesh: Option<usize>) -> Result<()> {
     if doc.get("extensionsUsed").is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
         || doc.get("extensionsRequired").is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
         || items(&doc["bufferViews"]).any(|v| v.get("extensions").is_some())
@@ -183,7 +183,7 @@ pub(crate) fn editable(doc: &Value, mesh: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn disjoint_lanes(a: &Value, size: usize, b: &Value, width: usize, stride: usize) -> Result<bool> {
+pub(super) fn disjoint_lanes(a: &Value, size: usize, b: &Value, width: usize, stride: usize) -> Result<bool> {
     let x = byte_field(a, "byteOffset")? % stride;
     let y = byte_field(b, "byteOffset")? % stride;
     Ok(x + size <= stride && y + width <= stride && (x + size <= y || y + width <= x))

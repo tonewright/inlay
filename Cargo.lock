@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "inlay"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "allocation-counter",
  "bytemuck",

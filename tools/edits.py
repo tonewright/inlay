@@ -14,7 +14,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "76eb03ea307b6ff77ed3daee456661ffcf11498d"  # 0.11.0
+BASE = "330f14a77d6b1afff0405f419dbed238ffb3af9f"  # 0.12.0
 
 
 def git(*args):

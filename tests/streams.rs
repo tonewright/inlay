@@ -30,7 +30,8 @@ fn shared_clock_tangents_and_bounded_selection() {
     let mut selected=model.samplers(0,40).unwrap();
     selected.load_clock(0).unwrap();
     assert_eq!(selected.times(0).unwrap(),[0.,2.]);
-    assert!(selected.track(0,Property::Translation).is_err());
+    assert_eq!(selected.track(0, Property::Translation).err().unwrap().to_string(),
+        "/samplers/0/output: output has not been loaded");
     selected.load(1).unwrap();
     assert_eq!(selected.remaining(),0);
     assert!(selected.load(0).is_err());
@@ -63,7 +64,8 @@ fn errors_are_atomic_and_legacy_clocks_are_explicit() {
     for clock in [[0.,0.],[-1.,2.],[0.,f32::NAN]] {
         assert!(b.animation("w",&clock,std::slice::from_ref(&weights)).is_err());
     }
-    assert!(b.animation("w",&[0.],std::slice::from_ref(&weights)).is_err());
+    assert_eq!(b.animation("w", &[0.], std::slice::from_ref(&weights)).unwrap_err().to_string(),
+        "/samplers/0/output: value count does not match the key layout");
     assert_eq!(b.byte_length(),0);
     let clip=b.animation("w",&[0.,1.],&[weights]).unwrap();
     let (doc,bin)=b.finish(json!({"asset":{"version":"2.0"},"animations":[clip]})).unwrap();

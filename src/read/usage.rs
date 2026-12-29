@@ -3,7 +3,7 @@
 
 //! Core accessor references and logical counts. Neither walk reads the BIN.
 
-use crate::{Result, invalid, document::{array,index}};
+use crate::{Result, invalid, model::document::{array,index}};
 use serde_json::Value;
 
 /// One core reference to an accessor. Semantics include custom attribute names.
@@ -43,7 +43,7 @@ pub fn accessor_uses<'a>(doc: &'a Value, mut visit: impl FnMut(usize, AccessorRo
         for p in array(m, "primitives")? {
             if p.get("extensions").is_some() { return Err(invalid("/primitives","extended geometry")); }
             if let Some(v) = p.get("indices") {
-                mark(v, AccessorRole::Indices(u64::from(crate::scene::primitive_mode(p)?)))?;
+                mark(v, AccessorRole::Indices(u64::from(super::scene::primitive_mode(p)?)))?;
             }
             for (i, block) in std::iter::once(&p["attributes"]).chain(array(p,"targets")?).enumerate() {
                 for (key, v) in block.as_object().ok_or_else(|| invalid("/attributes","expected object"))? {

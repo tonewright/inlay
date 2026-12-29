@@ -2,6 +2,15 @@
 
 **Release history · 2026-12-29.** Changes to the Git version of Inlay.
 
+## 0.12.1
+
+The public API is unchanged. Match `ReadError` variants for control flow. [Message text and field locations](docs/VALIDATION.md#handle-errors) are more specific.
+
+- Format errors on one line and escape control characters without changing JSON pointers or I/O sources.
+- Report JSON parser locations consistently and preserve the failing accessor field during storage validation.
+- Identify the sampler, channel or accessor involved in an animation error. The examples print failures to standard error.
+- Group readers, editors, storage, assembly and validation by responsibility. Include nested modules in coverage reports.
+
 ## 0.12.0
 
 Existing 0.11 calls keep their signatures. See [indexed reads](docs/STREAMS.md)

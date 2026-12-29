@@ -33,17 +33,24 @@ impl Dimensions {
             Self::Vec4 => "VEC4", Self::Mat4 => "MAT4",
         }
     }
+
+    pub(crate) fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "SCALAR" => Some(Self::Scalar),
+            "VEC2" => Some(Self::Vec2),
+            "VEC3" => Some(Self::Vec3),
+            "VEC4" => Some(Self::Vec4),
+            "MAT4" => Some(Self::Mat4),
+            _ => None,
+        }
+    }
 }
 
 impl TryFrom<&str> for Dimensions {
     type Error = ReadError;
 
     fn try_from(kind: &str) -> Result<Self, ReadError> {
-        match kind {
-            "SCALAR" => Ok(Self::Scalar), "VEC2" => Ok(Self::Vec2), "VEC3" => Ok(Self::Vec3),
-            "VEC4" => Ok(Self::Vec4), "MAT4" => Ok(Self::Mat4),
-            other => Err(ReadError::Malformed(format!("accessor type {other}"))),
-        }
+        Self::parse(kind).ok_or_else(|| ReadError::Malformed(format!("unknown accessor type {kind:?}")))
     }
 }
 

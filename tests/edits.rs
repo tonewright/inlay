@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 mod sample;
 
 fn named() -> Parsed<'static> {
-    let mut p = sample::build(Some([0.,1.,2.]));
+    let mut p = sample::build(Some([0.,1.,2.])).unwrap();
     let a = [(0,[1.,0.,0.])];
     let b = [(2,[0.,-1.,0.])];
     let inputs = [("a",0.5,&a[..]), ("empty",0.,&[]), ("b",-0.5,&b[..])];
@@ -22,7 +22,7 @@ fn named() -> Parsed<'static> {
 #[test]
 fn batches_match_individual_writes_including_signed_zero_and_padding() {
     let mut p = named();
-    let mut q = sample::build(Some([0.,1.,2.]));
+    let mut q = sample::build(Some([0.,1.,2.])).unwrap();
     for (name, weight, row) in [("a",0.5,(0,[1.,0.,0.])), ("b",-0.5,(2,[0.,-1.,0.]))] {
         q.append_sparse_morph(0,name,weight,&[row],MorphIndices::Compact).unwrap();
     }

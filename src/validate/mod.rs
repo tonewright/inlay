@@ -3,15 +3,16 @@
 
 //! Check embedded storage, geometry and scene references.
 
-use crate::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, JOINT_CAPACITY, mode};
+use crate::model::format::{UNSIGNED_BYTE, UNSIGNED_SHORT, FLOAT, JOINT_CAPACITY, mode};
 use std::collections::BTreeSet;
 use serde_json::Value;
-use crate::{Accessor, Parsed, ReadError, Result, invalid, document::{byte_field, number}};
+use crate::{Accessor, Parsed, Result, invalid};
+use crate::model::document::{array, byte_field, index, number};
 
-use crate::document::{array, index};
+mod checked;
+mod references;
 
-#[path = "checked.rs"]
-pub(crate) mod checked;
+pub use checked::{CheckedGeometry, CheckedPrimitive, SkinInfo};
 
 fn field<'a>(v: &Value, a: &'a [Accessor<'a>], path: &str) -> Result<&'a Accessor<'a>> {
     Ok(&a[index(v, a.len(), path)?])
@@ -47,13 +48,13 @@ fn hierarchy(model: &Parsed<'_>, accessors: &[Accessor<'_>]) -> Result<Vec<Optio
         if let Some(root) = s.get("skeleton") { index(root, nodes.len(), format_args!("/skins/{i}/skeleton"))?; }
         if let Some(id) = s.get("inverseBindMatrices") {
             let a = field(id, accessors, &format!("/skins/{i}/inverseBindMatrices"))?;
-            crate::geometry::check_bind(a, joints.len(), i)?;
+            crate::read::geometry::check_bind(a, joints.len(), i)?;
         }
     }
     for (i, n) in nodes.iter().enumerate() {
         let path = format!("/nodes/{i}");
         if !n.is_object() { return Err(invalid(path, "expected node object")); }
-        crate::scene::transform(n, &path)?;
+        crate::read::scene::transform(n, &path)?;
         let mesh = n.get("mesh").map(|v| index(v, palettes.len(), format_args!("{path}/mesh"))).transpose()?;
         if let Some(s) = n.get("skin") {
             let skin = index(s, skins.len(), format_args!("{path}/skin"))?;
@@ -102,9 +103,9 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
     }
     if pos.component_type() != FLOAT || pos.width() != 3 { return Err(invalid(path, "invalid POSITION format")); }
     let n = pos.count();
-    let mut sets = crate::document::InfluenceSets::default();
+    let mut sets = crate::model::document::InfluenceSets::default();
     for (name, v) in attrs {
-        let at = format!("{path}/attributes/{}",crate::document::pointer_token(name));
+        let at = format!("{path}/attributes/{}",crate::model::document::pointer_token(name));
         let id = index(v, accessors.len(), &at)?;
         let a = &accessors[id];
         let record = &model.document()["accessors"][id];
@@ -127,14 +128,14 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
     for set in 0..pairs {
         let j = field(&p["attributes"][format!("JOINTS_{set}")], accessors, &path)?;
         let w = field(&p["attributes"][format!("WEIGHTS_{set}")], accessors, &path)?;
-        crate::geometry::influences(j, w, n, palette.unwrap_or(JOINT_CAPACITY), &path, None)?;
+        crate::read::geometry::influences(j, w, n, palette.unwrap_or(JOINT_CAPACITY), &path, None)?;
     }
     let corners = if let Some(id) = p.get("indices") {
         let a = field(id, accessors, &format!("{path}/indices"))?;
-        if a.has_base() && a.stride() != crate::layout::size_of(a.component_type())? {
+        if a.has_base() && a.stride() != crate::model::layout::size_of(a.component_type())? {
             return Err(invalid(format!("{path}/indices"), "expected packed indices"));
         }
-        crate::geometry::indices(a, n, &format!("{path}/indices"), None)?;
+        crate::read::geometry::indices(a, n, &format!("{path}/indices"), None)?;
         a.count()
     } else { n };
     if !match p.get("mode").map_or(Some(mode::TRIANGLES), Value::as_u64) {
@@ -149,7 +150,7 @@ fn primitive(model: &Parsed<'_>, mesh: usize, prim: usize, palette: Option<usize
         let path = format!("{path}/targets/{i}");
         let fields = target.as_object().filter(|v| !v.is_empty()).ok_or_else(|| invalid(&path, "empty morph target"))?;
         for (semantic, id) in fields {
-            let a = field(id, accessors, &format!("{path}/{}",crate::document::pointer_token(semantic)))?;
+            let a = field(id, accessors, &format!("{path}/{}",crate::model::document::pointer_token(semantic)))?;
             if !matches!(semantic.as_str(), "POSITION"|"NORMAL"|"TANGENT") || !attrs.contains_key(semantic)
                 || a.width() != 3 || a.count() != n || a.component_type() != FLOAT {
                 return Err(invalid(&path, "invalid morph data"));
@@ -210,7 +211,8 @@ impl<'a> Parsed<'a> {
             if view["buffer"] != 0 || view["byteLength"] == 0 || buffers.is_empty() {
                 return Err(invalid(format!("/bufferViews/{i}"), "invalid buffer or view length"));
             }
-            crate::accessor::whole_view(view,self.bin(),i,declared).map_err(|e| invalid(format!("/bufferViews/{i}"), e.to_string()))?;
+            crate::accessor::whole_view(view, self.bin(), i, declared)
+                .map_err(|e| e.at(format!("/bufferViews/{i}")))?;
         }
         for image in array(doc, "images")? {
             if let Some(id) = image.get("bufferView") { index(id, views.len(), "/images/bufferView")?; }
@@ -220,13 +222,10 @@ impl<'a> Parsed<'a> {
         accessors.try_reserve_exact(records.len()).map_err(|_| invalid("/accessors","cannot allocate accessor table"))?;
         for (i, a) in records.iter().enumerate() {
             let path = format!("/accessors/{i}");
-            crate::layout::validate_layout(doc, a, &path).map_err(|e| match e {
-                ReadError::Malformed(reason) => invalid(&path, reason),
-                e => e,
-            })?;
-            let acc = self.accessor(i).map_err(|e| invalid(&path, e.to_string()))?;
+            crate::model::layout::validate_layout(doc, a, &path).map_err(|e| e.at(&path))?;
+            let acc = self.accessor(i).map_err(|e| e.at(&path))?;
             bounds(a, acc.width(), &path)?;
-            acc.check_finite().map_err(|e| invalid(&path, e.to_string()))?;
+            acc.check_finite().map_err(|e| e.at(&path))?;
             accessors.push(acc);
         }
         for (i, m) in array(doc, "meshes")?.iter().enumerate() {
@@ -234,7 +233,7 @@ impl<'a> Parsed<'a> {
                 let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/meshes", "missing attributes"))?;
                 for (semantic, id) in attrs {
                     if id.as_u64().is_none_or(|n| n >= accessors.len() as u64) {
-                        return Err(invalid(format!("/meshes/{i}/primitives/{j}/attributes/{}",crate::document::pointer_token(semantic)), "invalid mesh attribute index"));
+                        return Err(invalid(format!("/meshes/{i}/primitives/{j}/attributes/{}",crate::model::document::pointer_token(semantic)), "invalid mesh attribute index"));
                     }
                 }
             }

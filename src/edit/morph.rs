@@ -3,7 +3,7 @@
 
 //! Append sparse position targets without changing existing accessor numbers.
 
-use crate::format::FLOAT;
+use crate::model::format::FLOAT;
 use std::collections::HashSet;
 use serde_json::json;
 use crate::{Parsed, MorphIndices, Bin, ReadError, invalid};
@@ -112,7 +112,7 @@ impl Parsed<'_> {
             let fields = m["primitives"][0]["targets"][target].as_object()
                 .filter(|fields| !fields.is_empty()).ok_or_else(|| problem("empty target"))?;
             for id in fields.values() {
-                let id = crate::document::number(id, "target accessor")?;
+                let id = crate::model::document::number(id, "target accessor")?;
                 if doc["accessors"][id]["count"] != count {
                     return Err(problem("wrong existing morph vertex count"));
                 }
@@ -173,7 +173,7 @@ impl<'n> Batch<'n> {
         let width = encoding.width(moved.last().unwrap().0) as usize;
         let indices = moved.len().saturating_mul(width).saturating_add(3) & !3;
         let end = self.start.saturating_add(self.part.byte_length()).saturating_add(indices)
-            .saturating_add(moved.len().saturating_mul(crate::format::F32_VEC3_BYTES));
+            .saturating_add(moved.len().saturating_mul(crate::model::format::F32_VEC3_BYTES));
         crate::glb::length(0, end).map_err(|_| invalid("/buffers", "morph too large"))?;
         let bounds = match limits {
             Some((min,max)) => crate::bin::MorphBounds::Dense(min,max),

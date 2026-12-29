@@ -3,8 +3,19 @@
 
 //! Resource limits for callers handling large or untrusted files.
 
-use crate::{ReadError, budget};
+use crate::ReadError;
 use serde_json::Value;
+
+/// Default cap for each materialized numeric array, in bytes. Use range reads for larger arrays.
+pub const DEFAULT_DECODE_BYTES: usize = 256 * 1024 * 1024;
+
+pub(crate) fn budget(count: usize, element: usize, limit: usize) -> crate::Result<()> {
+    let requested = count.saturating_mul(element);
+    if requested > limit || requested > isize::MAX as usize {
+        return Err(ReadError::Limit { requested, limit: limit.min(isize::MAX as usize) });
+    }
+    Ok(())
+}
 
 /// Limits applied by the bounded reader constructors. All limits are inclusive.
 ///
@@ -29,7 +40,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { json_bytes: usize::MAX, decoded_bytes: crate::DEFAULT_DECODE_BYTES, validation_elements: usize::MAX }
+        Self { json_bytes: usize::MAX, decoded_bytes: DEFAULT_DECODE_BYTES, validation_elements: usize::MAX }
     }
 }
 
@@ -47,17 +58,17 @@ impl Limits {
     pub(crate) fn validation(self, doc: &Value, full: bool) -> Result<(), ReadError> {
         let mut left = self.validation_elements;
         let mut charge = |a:&Value, i:usize| {
-            let count = crate::document::accessor_count(a,i)?;
+            let count = super::document::accessor_count(a,i)?;
             if self.validation_elements != usize::MAX {
                 left = left.checked_sub(count).ok_or(ReadError::ValidationLimit { limit:self.validation_elements })?;
             }
             Ok::<_, ReadError>(())
         };
-        let accessors = crate::document::array(doc, "accessors")?;
+        let accessors = super::document::array(doc, "accessors")?;
         for (i,a) in accessors.iter().enumerate() { charge(a,i)?; }
         if full && self.validation_elements != usize::MAX {
-            for mesh in crate::document::array(doc, "meshes")? {
-                for p in crate::document::array(mesh, "primitives")? {
+            for mesh in super::document::array(doc, "meshes")? {
+                for p in super::document::array(mesh, "primitives")? {
                     let mut reference = |v: &Value| {
                         if let Some(i) = v.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&i| i<accessors.len()) {
                             charge(&accessors[i],i)?;
@@ -65,7 +76,7 @@ impl Limits {
                         Ok::<_, ReadError>(())
                     };
                     reference(&p["indices"])?;
-                    for id in crate::document::joint_attributes(&p["attributes"]) { reference(id)?; }
+                    for id in super::document::joint_attributes(&p["attributes"]) { reference(id)?; }
                 }
             }
         }

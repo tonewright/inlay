@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, invalid, document::{array, index}};
+use crate::{Parsed, ReadError, invalid, model::document::{array, index}};
 
 /// Ordered selection of existing named slots for one mesh.
 pub struct MorphRemap<'a> {
@@ -117,7 +117,7 @@ impl Parsed<'_> {
             }
         }
         if structural {
-            crate::lane::editable(doc, None)?;
+            super::lane::editable(doc, None)?;
             Tracks::plan(self, &plans, policy)?.commit(self)?;
         }
         if !changed { return Ok(()); }
@@ -199,7 +199,7 @@ impl Tracks {
         let doc = file.document();
         let nodes = array(doc, "nodes")?;
         let mut animations = Vec::new();
-        let mut checks = crate::animation::AnimationChecks::new(file.limits().validation_elements);
+        let mut checks = crate::read::animation::AnimationChecks::new(file.limits().validation_elements);
         let mut outputs = Outputs::default();
         for (i,animation) in array(doc,"animations")?.iter().enumerate() {
             let channels = array(animation,"channels")?;
@@ -231,7 +231,7 @@ impl Tracks {
                 let sampler = channel.sampler;
                 let source = &animation["samplers"][sampler];
                 if [animation,&channels[j],source].iter().any(|v| v.get("extensions").is_some())
-                    || [channel.input,channel.output].iter().any(|&id| crate::layout::extended(&doc["accessors"][id])) {
+                    || [channel.input,channel.output].iter().any(|&id| crate::model::layout::extended(&doc["accessors"][id])) {
                     return Err(ReadError::Unsupported("extended weight track".into()));
                 }
                 if plan.keep.is_empty() {

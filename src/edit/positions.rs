@@ -3,14 +3,14 @@
 
 //! Checked rest-position editing. One mesh may contain several primitives.
 
-use crate::format::{FLOAT, F32_VEC3_BYTES};
+use crate::model::format::{FLOAT, F32_VEC3_BYTES};
 use std::{io::{self, Write}, ops::Range};
 use serde_json::{Value, json};
-use crate::{Parsed, ReadError, Result, layout::{ViewTable, laid}, document::{number, byte_field}};
+use crate::{Parsed, ReadError, Result, model::layout::{ViewTable, laid}, model::document::{number, byte_field}};
 
 type Edits<'p> = Vec<(Span, &'p [[f32;3]])>;
 
-use crate::lane::{Span, editable};
+use super::lane::{Span, editable};
 
 // A pair of disjoint lanes may interleave within the same bufferView.
 // Keep a single cursor per span and emit packed attributes as one run.
@@ -98,7 +98,7 @@ impl Span {
         let view = number(&a["bufferView"], "position view")?;
         let offset = byte_field(a, "byteOffset")?;
         let (bytes, stride) = laid(views, room, view, offset, count, F32_VEC3_BYTES)?;
-        if count == 0 || !crate::layout::vertex_aligned(bytes.start, offset, stride) {
+        if count == 0 || !crate::model::layout::vertex_aligned(bytes.start, offset, stride) {
             return Err(ReadError::Malformed("empty or misaligned positions".into()));
         }
         Ok(Self { accessor, view, bytes, stride, count })
@@ -129,7 +129,7 @@ impl<'a> Parsed<'a> {
         let room = self.bin().len();
         let views = ViewTable::new(doc,room)?;
         self.position_primitives(mesh)?.iter().map(|p| {
-            let at = crate::document::attribute_id(p, "POSITION")?;
+            let at = crate::model::document::attribute_id(p, "POSITION")?;
             Span::resolve(accessors,&views,room,at)
         }).collect()
     }
@@ -146,7 +146,7 @@ impl<'a> Parsed<'a> {
         if let [span] = &spans[..] {
             span.exclusive(F32_VEC3_BYTES, "position", self.document(), self.bin().len())?;
         } else {
-            let storage = crate::lane::Exclusive::new(self.document(), self.bin().len())?;
+            let storage = super::lane::Exclusive::new(self.document(), self.bin().len())?;
             for span in &spans { storage.check(span, F32_VEC3_BYTES, "position", self.document())?; }
         }
         Ok(spans)
@@ -193,7 +193,7 @@ impl<'a> Parsed<'a> {
             at = end;
             let bytes = self.bin().at(s.bytes.clone()).ok_or_else(|| ReadError::Malformed("split position view".into()))?;
             if multiple && s.stride == F32_VEC3_BYTES && bytes == bytemuck::cast_slice::<_,u8>(replacement) {
-                if crate::geometry::nonfinite_xyz(replacement) {
+                if crate::read::geometry::nonfinite_xyz(replacement) {
                     return Err(ReadError::Malformed("nonfinite positions".into()));
                 }
                 continue;

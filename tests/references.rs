@@ -35,7 +35,7 @@ fn normalized_rotation_and_distinct_time_budget() {
     p.document_mut()["animations"].as_array_mut().unwrap().push(clip);
     p.validate_references().unwrap();
     p.document_mut()["animations"][0]["samplers"][0]["interpolation"] = json!("CUBICSPLINE");
-    assert!(p.animation_channels(0).is_err());
+    assert_eq!(p.animation_channels(0).unwrap_err().to_string(), "/accessors/1/count: expected 6 elements for rotation");
     p.document_mut()["accessors"][1]["count"] = json!(6);
     assert!(p.animation_channels(0).is_err());
     let mut p = Parsed::of(&bytes).unwrap();
@@ -58,7 +58,21 @@ fn every_sampler_checks_time_even_without_a_channel() {
     a["count"] = json!(4);
     doc["accessors"].as_array_mut().unwrap().push(a);
     doc["animations"][0]["samplers"].as_array_mut().unwrap().push(json!({"input":2,"output":1}));
-    assert!(p.animation_channels(0).is_err());
+    assert_eq!(p.animation_channels(0).unwrap_err().to_string(),
+        "/accessors/2: key times must be finite, nonnegative and strictly increasing");
+}
+
+#[test]
+fn interpolation_errors_use_the_document_or_selected_animation_as_the_root() {
+    let bytes = animated();
+    let mut model = Parsed::of(&bytes).unwrap();
+    model.document_mut()["animations"][0]["samplers"][0]["interpolation"] = json!("CURVE");
+    let full = model.animation_channels(0).unwrap_err();
+    let mut selected = model.samplers(0, 40).unwrap();
+    selected.load_clock(0).unwrap();
+    let local = selected.load(0).unwrap_err();
+    assert_eq!(local.to_string(), "/samplers/0/interpolation: expected STEP, LINEAR or CUBICSPLINE");
+    assert_eq!(full.to_string(), format!("/animations/0{local}"));
 }
 
 #[test]
