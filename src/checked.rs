@@ -38,7 +38,7 @@ impl Parsed<'_> {
     /// The inclusive limit applies independently to each accessor, including implicit rows.
     pub fn check_accessor_counts(&self, maximum:usize) -> Result<()> {
         for (i,a) in array(self.document(),"accessors")?.iter().enumerate() {
-            if a["count"].as_u64().is_none_or(|n| n==0 || n>maximum as u64 || n>u32::MAX as u64) {
+            if crate::document::accessor_count(a,i)? > maximum {
                 return Err(invalid(format!("/accessors/{i}/count"),"invalid accessor count"));
             }
         }
@@ -87,7 +87,7 @@ impl CheckedPrimitive<'_> {
 
     /// Number of validated JOINTS_n and WEIGHTS_n pairs, starting at set zero.
     pub fn influence_set_count(&self) -> usize {
-        self.source["attributes"].as_object().into_iter().flat_map(|m| m.keys()).filter(|k| k.starts_with("JOINTS_")).count()
+        crate::document::joint_attributes(&self.source["attributes"]).count()
     }
 
     /// Look up a vertex attribute, including custom semantics.

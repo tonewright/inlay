@@ -170,8 +170,8 @@ impl Parsed<'_> {
                 Selection::Inspect => None,
             };
             let n = self.accessor(crate::document::attribute_id(p, "POSITION")?)?.count();
-            let attrs = p["attributes"].as_object().ok_or_else(|| invalid("/attributes","missing attributes"))?;
-            let pairs = crate::influence_set_count(&p["attributes"])?;
+            let attrs = &p["attributes"];
+            let pairs = crate::document::influence_sets_at(attrs, || format!("/meshes/{mesh}/primitives/{primitive}/attributes"))?;
             if pairs == 0 || sets.is_some_and(|s| s.len() != pairs) {
                 return Err(invalid("/attributes","expected every JOINTS and WEIGHTS pair"));
             }
@@ -188,7 +188,7 @@ impl Parsed<'_> {
                     use std::fmt::Write;
                     key.clear();
                     write!(&mut key,"{prefix}_{i}").unwrap();
-                    attrs.get(&key).ok_or_else(|| invalid("/attributes","missing skin set"))
+                    attrs.get(key.as_str()).ok_or_else(|| invalid("/attributes","missing skin set"))
                 };
                 let (j,width) = lane(self, at("JOINTS")?, n, Attribute::Joints)?;
                 let (w,_) = lane(self, at("WEIGHTS")?, n, Attribute::Weights)?;

@@ -38,32 +38,34 @@ impl Limits {
         budget(json.len(), 1, self.json_bytes)
     }
 
+    pub(crate) fn check_work(self, count:usize) -> Result<(),ReadError> {
+        let limit = self.validation_elements;
+        if count > limit { return Err(ReadError::ValidationLimit {limit}); }
+        Ok(())
+    }
+
     pub(crate) fn validation(self, doc: &Value, full: bool) -> Result<(), ReadError> {
-        if self.validation_elements == usize::MAX { return Ok(()); }
         let mut left = self.validation_elements;
-        let mut charge = |a: &Value| {
-            let count = a["count"].as_u64().unwrap_or(0);
-            left = usize::try_from(count).ok().and_then(|n| left.checked_sub(n))
-                .ok_or(ReadError::ValidationLimit { limit: self.validation_elements })?;
+        let mut charge = |a:&Value, i:usize| {
+            let count = crate::document::accessor_count(a,i)?;
+            if self.validation_elements != usize::MAX {
+                left = left.checked_sub(count).ok_or(ReadError::ValidationLimit { limit:self.validation_elements })?;
+            }
             Ok::<_, ReadError>(())
         };
         let accessors = crate::document::array(doc, "accessors")?;
-        for a in accessors { charge(a)?; }
-        if full {
+        for (i,a) in accessors.iter().enumerate() { charge(a,i)?; }
+        if full && self.validation_elements != usize::MAX {
             for mesh in crate::document::array(doc, "meshes")? {
                 for p in crate::document::array(mesh, "primitives")? {
                     let mut reference = |v: &Value| {
-                        if let Some(a) = v.as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|i| accessors.get(i)) {
-                            charge(a)?;
+                        if let Some(i) = v.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&i| i<accessors.len()) {
+                            charge(&accessors[i],i)?;
                         }
                         Ok::<_, ReadError>(())
                     };
                     reference(&p["indices"])?;
-                    if let Some(attrs) = p["attributes"].as_object() {
-                        for (name, id) in attrs {
-                            if name.starts_with("JOINTS_") { reference(id)?; }
-                        }
-                    }
+                    for id in crate::document::joint_attributes(&p["attributes"]) { reference(id)?; }
                 }
             }
         }

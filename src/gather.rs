@@ -24,7 +24,7 @@ impl Accessor<'_> {
             return Ok(Plan::Sorted);
         }
         // Prefer one dense pass when independent searches would probe more rows.
-        if indices.len() >= self.count.div_ceil(searches) && self.count <= self.limit/width {
+        if indices.len() >= self.count.div_ceil(searches) && budget(self.count,width,self.limit).is_ok() {
             return Ok(Plan::Expand);
         }
         Ok(Plan::Random)
@@ -49,7 +49,11 @@ impl Accessor<'_> {
         if indices.is_empty() || W==0 { return Ok(()); }
         if plan == Plan::Expand {
             let mut rows = vec![[T::default();W]; self.count];
-            expand(&mut rows)?;
+            if self.has_base() {
+                expand(&mut rows)?;
+            } else {
+                self.each_sparse(0..self.count, |i,raw| decode(raw,&mut rows[i]));
+            }
             for (dst,&id) in out.iter_mut().zip(indices) { *dst = rows[id as usize]; }
             return Ok(());
         }

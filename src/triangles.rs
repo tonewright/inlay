@@ -109,7 +109,7 @@ impl<'a> Primitive<'a> {
 
     /// Count consecutive skin pairs. See [crate::influence_set_count] for naming rules.
     pub fn influence_set_count(&self) -> Result<usize, ReadError> {
-        crate::influence_set_count(self.attributes)
+        crate::document::influence_sets_at(self.attributes, || "/attributes".into())
     }
 
     /// Read up to `most` numbered sets, starting at zero. Stop at the first missing set.
@@ -153,15 +153,14 @@ impl<'a> Primitive<'a> {
     /// ```
     pub fn visit_triangles(&self, base:u32, mut visit:impl FnMut([u32;3])->Result<(),ReadError>) -> Result<usize,ReadError> {
         const TRIANGLES_PER_BLOCK:usize = 512;
-        let limit = self.limits.validation_elements;
-        if self.corners > limit { return Err(ReadError::ValidationLimit {limit}); }
+        self.limits.check_work(self.corners)?;
         if !self.corners.is_multiple_of(3) || self.count != self.position.count()
             || self.indices.as_ref().map_or(self.corners != 0 && self.corners != self.count, |a| a.count()!=self.corners) {
             return Err(malformed("inconsistent triangle counts"));
         }
         let overflow = || crate::invalid("/indices","rebased vertex exceeds u32");
         if let Some(a) = &self.indices {
-            crate::geometry::read_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"indices", |ids| {
+            crate::geometry::read_index_blocks::<{3*TRIANGLES_PER_BLOCK}>(a,self.count,"/indices", |ids| {
                 for &[x,y,z] in ids.as_chunks::<3>().0 {
                     if x.max(y).max(z) > u32::MAX-base { return Err(overflow()); }
                     visit([base+x,base+y,base+z])?;
@@ -180,7 +179,7 @@ impl<'a> Primitive<'a> {
     pub fn corner_vertices(&self) -> Result<Vec<u32>, ReadError> {
         let mut out = Vec::new();
         if let Some(a) = &self.indices {
-            crate::geometry::indices(a, self.count, "indices", Some(&mut out))?;
+            crate::geometry::indices(a, self.count, "/indices", Some(&mut out))?;
         } else {
             crate::budget(self.corners, 4, self.position.decode_limit())?;
             out.extend(0..u32::try_from(self.corners).map_err(|_| malformed("too many vertices"))?);

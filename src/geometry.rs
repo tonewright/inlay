@@ -19,29 +19,6 @@ pub struct InfluenceSet {
     pub weights: Vec<[f32; 4]>,
 }
 
-/// Count consecutive JOINTS_n and WEIGHTS_n pairs in a primitive's attributes.
-/// Returns zero for unskinned attributes. Rejects gaps, unmatched sets and
-/// noncanonical suffixes. Accessor layouts and palette bounds are checked on read.
-///
-/// ```
-/// let attrs = serde_json::json!({"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2});
-/// assert_eq!(inlay::influence_set_count(&attrs).unwrap(),1);
-/// ```
-pub fn influence_set_count(attributes:&serde_json::Value) -> Result<usize> {
-    let bad = || invalid("/attributes","expected consecutive JOINTS and WEIGHTS pairs");
-    let mut total = 0usize;
-    let mut maximum = 0;
-    for key in attributes.as_object().ok_or_else(bad)?.keys() {
-        let Some(s) = key.strip_prefix("JOINTS_").or_else(|| key.strip_prefix("WEIGHTS_")) else { continue };
-        if s.starts_with(['+', '0']) && s != "0" { return Err(bad()); }
-        maximum = maximum.max(s.parse::<usize>().map_err(|_| bad())?);
-        total += 1;
-    }
-    // With unique canonical keys there are exactly two slots at each index.
-    if total != 0 && (!total.is_multiple_of(2) || maximum != total/2-1) { return Err(bad()); }
-    Ok(total/2)
-}
-
 pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output: Option<&mut Vec<u32>>) -> Result<()> {
     if a.width() != 1 || !a.integral() || a.normalized() {
         return Err(invalid(path, "invalid index format"));
@@ -55,10 +32,10 @@ pub(crate) fn indices(a: &Accessor<'_>, vertices: usize, path: &str, mut output:
 }
 
 pub(crate) fn index_blocks(a: &Accessor<'_>, vertices: usize, path:&str, visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
-    read_blocks::<1024>(a,vertices,path,visit)
+    read_index_blocks::<1024>(a,vertices,path,visit)
 }
 
-pub(crate) fn read_blocks<const N:usize>(a:&Accessor<'_>, vertices:usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
+pub(crate) fn read_index_blocks<const N:usize>(a:&Accessor<'_>, vertices:usize, path:&str, mut visit:impl FnMut(&[u32])->Result<()>) -> Result<()> {
     if a.width()!=1 || !a.integral() || a.normalized() { return Err(invalid(path,"invalid index format")); }
     // glTF reserves the largest index of each component type for primitive restart.
     let restart = match a.component_type() {
@@ -241,7 +218,7 @@ impl Parsed<'_> {
     pub fn visit_indices(&self, mesh:usize, primitive:usize, visit:impl FnMut(&[u32])->Result<()>) -> Result<usize> {
         let path = format!("/meshes/{mesh}/primitives/{primitive}/indices");
         let (a, vertices) = self.triangle_stream(mesh, primitive, &path)?;
-        self.check_work(a.count())?;
+        self.limits().check_work(a.count())?;
         index_blocks(&a, vertices, &path, visit)?;
         Ok(a.count())
     }
@@ -251,12 +228,6 @@ impl Parsed<'_> {
         self.visit_indices(mesh,primitive, |_| Ok(())).map(|n| n/3)
     }
 
-    fn check_work(&self, n:usize) -> Result<()> {
-        let limit=self.limits().validation_elements;
-        if n>limit {return Err(ReadError::ValidationLimit {limit});}
-        Ok(())
-    }
-
     /// Visit checked four-lane sets with the first vertex number of each block.
     /// Joint slots are decoded as unsigned integers. Discard partial results on error.
     pub fn visit_influences(&self, mesh:usize, primitive:usize, set:usize, palette:usize,
@@ -264,7 +235,7 @@ impl Parsed<'_> {
         let (j, w, n) = self.influence_streams(mesh, primitive, set)?;
         let path=format!("/meshes/{mesh}/primitives/{primitive}/attributes");
         if !j.matches_weights(&w,n) {return Err(invalid(path,"invalid joint or weight layout"));}
-        self.check_work(n)?;
+        self.limits().check_work(n)?;
         influence_blocks(&j,&w,n,palette,&path,visit)
     }
 
@@ -273,7 +244,7 @@ impl Parsed<'_> {
         visit:impl FnMut(usize,&[[f32;3]])->Result<()>) -> Result<usize> {
         let a=self.attribute(mesh,primitive,"POSITION")?;
         a.check_position_format()?;
-        self.check_work(a.count())?;
+        self.limits().check_work(a.count())?;
         a.position_blocks(visit)
     }
 

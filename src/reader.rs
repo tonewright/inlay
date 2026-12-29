@@ -132,7 +132,7 @@ impl<'a> GeometryReader<'a> {
     pub fn attribute(&self, mesh: usize, primitive: usize, name: &str) -> Result<Accessor<'a>> {
         let p = self.primitive(mesh, primitive)?;
         let id = p.attributes.get(name)
-            .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/{name}"), "missing attribute"))?;
+            .ok_or_else(|| invalid(format!("/meshes/{mesh}/primitives/{primitive}/attributes/{}",crate::document::pointer_token(name)), "missing attribute"))?;
         self.accessor(*id)
     }
 
