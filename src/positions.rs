@@ -29,6 +29,7 @@ fn runs<'a>(spans: impl Iterator<Item = &'a Span>) -> impl Iterator<Item = (Rang
 // A dynamic slice comparison can call memcmp once per vertex. Specialize
 // short four-byte-aligned gaps up to two 16-byte loads.
 fn same_gaps(left: &[u8], right: &[u8], stride: usize) -> bool {
+    #[cfg_attr(target_env = "msvc", inline(never))]
     fn fixed<const STEP: usize>(a: &[u8], b: &[u8]) -> bool {
         let n = STEP - F32_VEC3_BYTES;
         let a = a.as_chunks::<STEP>().0;
