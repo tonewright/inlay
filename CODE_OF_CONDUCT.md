@@ -15,9 +15,10 @@ For abuse on GitHub, [report it directly to GitHub](https://docs.github.com/en/c
 Use this route if the incident involves a maintainer or if a visible request would put you at risk.
 
 To reach the project, contact an uninvolved maintainer privately or
-[request a private contact](https://github.com/tonewright/inlay/issues/new?template=contact.md).
+[request a private contact](https://github.com/tonewright/inlay/issues/new?template=issue.yml&title=Private%20contact%20request).
 The request and your username are visible to everyone who can read the repository.
-Leave the template unchanged. Share names, links and incident details only through a private channel.
+Share names, links and incident details only through a private channel.
+In the issue form, choose **Other** and write only “Please provide a private way to contact a maintainer.”
 
 Uninvolved maintainers review the incident, hear the parties where appropriate, and can request
 changes, remove content, limit participation or revoke access. Only people handling the report

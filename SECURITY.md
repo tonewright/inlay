@@ -9,9 +9,10 @@
 3. Remove credentials, private models, personal paths and customer data before sending the report.
 
 If the button is missing, use an existing private maintainer contact. You can also
-[request a private contact](https://github.com/tonewright/inlay/issues/new?template=contact.md).
+[request a private contact](https://github.com/tonewright/inlay/issues/new?template=issue.yml&title=Private%20contact%20request).
 The request and your username are visible to everyone who can read the repository.
-Leave the template unchanged. Wait for a maintainer to offer a private channel before sharing details.
+Wait for a maintainer to offer a private channel before sharing details.
+In the issue form, choose **Other** and write only “Please provide a private way to contact a maintainer.”
 
 Keep sensitive information out of public issues, pull requests, CI logs and benchmark submissions.
 Maintainers assess the impact, coordinate a fix and regression test, and notify affected users
