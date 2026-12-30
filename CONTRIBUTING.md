@@ -2,7 +2,7 @@
 
 **Contributor guide · 2026-12-26.** Run the core checks with Rust and Python. Extended checks require additional tools.
 
-Follow the [code of conduct](CODE_OF_CONDUCT.md). Report sensitive issues through [security reporting](SECURITY.md).
+Follow the [code of conduct](https://github.com/tonewright/.github/blob/main/CODE_OF_CONDUCT.md). Report sensitive issues through [security reporting](SECURITY.md).
 See the [release policy](RELEASING.md) for the minimum Rust version and compatibility checks.
 
 ## Start here
