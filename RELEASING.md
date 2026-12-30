@@ -46,7 +46,7 @@ path can change as checks become more specific.
 2. Review release notes, attachments, pull requests, comments, CI logs and artifacts. [GitHub makes Actions history and logs public](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) when visibility changes.
 3. Check that the README revision, API baseline and [history comparisons](tools/history.py) resolve in a fresh clone. If history changes, update the affected references and rerun verification.
 4. Verify the default branch ruleset, required checks and [code owners](.github/CODEOWNERS). Confirm GitHub Actions has read-only defaults. Review fork approvals and the actions permitted to run on contributions.
-5. Check the [contact request](.github/ISSUE_TEMPLATE/contact.md) and agree on a private response channel. Never ask a reporter to put sensitive details in an issue.
+5. Check the [contact request](https://github.com/tonewright/inlay/issues/new?template=issue.yml&title=Private%20contact%20request) and agree on a private response channel. Never ask a reporter to put sensitive details in an issue.
 6. Obtain explicit owner authorization before changing visibility. Keep Cargo publishing disabled.
 
 ### At public launch

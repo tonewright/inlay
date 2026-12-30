@@ -13,6 +13,10 @@ Use rustup to select the pinned toolchain. Read the [repository rules](CLAUDE.md
 Keep one change on a branch. If you need isolation, run `git worktree add -b docs/topic ../inlay-topic HEAD`
 from the repository root with a descriptive branch name. A clean checkout must build and run the synthetic tests alone.
 
+For a GLB issue, show the smallest Rust example with synthetic data. Include the error and JSON
+path, revision, Rust version, features, OS and CPU architecture. For a slowdown, add input size,
+record stride, release settings and timing method.
+
 ## Verification
 
 Run the focused test as you work. For example, `cargo test --locked rejects_aliases` exercises shared storage checks.
@@ -81,7 +85,7 @@ a subject. Leave the product name and `!` out. Explain the cause, alternatives, 
 Use a `Release-note` trailer for a consumer-facing feature, fix or performance change. Write one sentence of at most
 140 characters, or `none` for an unreleased internal step. Use `Bug`, `Finding`, `Issue`, `Regressed-by` and `Bumps`
 when relevant. End with `Reviewed` naming the reviews actually completed. Never claim an independent review that
-has not happened. Include limitations in the [pull request](.github/pull_request_template.md).
+has not happened. Include limitations in the pull request.
 
 ## License
 
