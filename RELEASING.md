@@ -46,13 +46,13 @@ path can change as checks become more specific.
 2. Review release notes, attachments, pull requests, comments, CI logs and artifacts. [GitHub makes Actions history and logs public](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) when visibility changes.
 3. Check that the README revision, API baseline and [history comparisons](tools/history.py) resolve in a fresh clone. If history changes, update the affected references and rerun verification.
 4. Verify the default branch ruleset, required checks and [code owners](.github/CODEOWNERS). Confirm GitHub Actions has read-only defaults. Review fork approvals and the actions permitted to run on contributions.
-5. Check the [contact request](https://github.com/tonewright/inlay/issues/new?template=issue.yml&title=Private%20contact%20request) and agree on a private response channel. Never ask a reporter to put sensitive details in an issue.
+5. Check the [contact request](https://github.com/tonewright/.github/issues/new?template=issue.yml&title=Private%20contact%20request) and agree on a private response channel. Never ask a reporter to put sensitive details in an issue.
 6. Obtain explicit owner authorization before changing visibility. Keep Cargo publishing disabled.
 
 ### At public launch
 
 1. Enable GitHub private vulnerability reporting in repository settings. Check the [security policy](SECURITY.md) from an outside account and verify that **Report a vulnerability** opens the private form.
-2. Check the [conduct policy](CODE_OF_CONDUCT.md) and contact template from that account. Confirm that a reporter can request contact without describing the incident.
+2. Check the [conduct policy](https://github.com/tonewright/.github/blob/main/CODE_OF_CONDUCT.md) and the linked private contact request from that account. Confirm that a reporter can request contact without describing the incident.
 3. Recheck branch rules, fork workflow approvals, badges and clone access. Run [verification](CONTRIBUTING.md#verification) from a checkout without private repository access.
 
 ## Prepare a version

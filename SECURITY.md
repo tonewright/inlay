@@ -8,11 +8,8 @@
 2. Follow [GitHub’s private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). Include the revision, platform, feature flags, impact and a minimal synthetic example.
 3. Remove credentials, private models, personal paths and customer data before sending the report.
 
-If the button is missing, use an existing private maintainer contact. You can also
-[request a private contact](https://github.com/tonewright/inlay/issues/new?template=issue.yml&title=Private%20contact%20request).
-The request and your username are visible to everyone who can read the repository.
-Wait for a maintainer to offer a private channel before sharing details.
-In the issue form, choose **Other** and write only “Please provide a private way to contact a maintainer.”
+If the button is unavailable, follow
+[Tonewright’s reporting instructions](https://github.com/tonewright/.github/blob/main/SECURITY.md) to request a private contact.
 
 Keep sensitive information out of public issues, pull requests, CI logs and benchmark submissions.
 Maintainers assess the impact, coordinate a fix and regression test, and notify affected users
